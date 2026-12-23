@@ -224,7 +224,8 @@ class InboxRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/static/app.js?v=20261223-1", response.data)
         self.assertIn(b"/static/styles.css?v=20261015-1", response.data)
-        self.assertIn(b"/static/editorial.css?v=20261223-1", response.data)
+        self.assertIn(b"/static/editorial.css?v=20261223-2", response.data)
+        self.assertIn(b"/static/emoji.js?v=20261223-1", response.data)
         self.assertIn(b"Full text for comment-new", response.data)
         self.assertIn(b"Full text for comment-low", response.data)
         self.assertIn(b"PID Explained in 60 Seconds", response.data)
@@ -885,6 +886,18 @@ class InboxRouteTests(unittest.TestCase):
         self.assertEqual(
             row["final_reply"], "Approved and posted with the shortcut."
         )
+
+    def test_emoji_names_follow_slack_and_are_unique(self) -> None:
+        source = Path("src/wingman/static/emoji-data.js").read_text(encoding="utf-8")
+        rows = [line.split() for line in source.split("`")[1].strip().splitlines()]
+        names = [name for _symbol, *own in rows for name in own]
+        symbols = {name: symbol for symbol, *own in rows for name in own}
+
+        self.assertEqual(len(names), len(set(names)))
+        for name, symbol in (
+            ("heart", "❤️"), ("joy", "😂"), ("tada", "🎉"), ("+1", "👍"), ("flag-de", "🇩🇪")
+        ):
+            self.assertEqual(symbols[name], symbol)
 
     def test_async_forms_only_use_explicit_submit_button_overrides(self) -> None:
         script = Path("src/wingman/static/app.js").read_text(encoding="utf-8")

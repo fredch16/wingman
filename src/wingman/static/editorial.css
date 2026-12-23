@@ -2647,3 +2647,45 @@ input::placeholder {
 .video-filter-actions a {
   color: inherit;
 }
+
+.emoji-suggestions {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+  color: var(--foreground);
+  font-size: 14px;
+  list-style: none;
+  margin: 0;
+  max-height: min(320px, 50vh);
+  max-width: calc(100vw - 16px);
+  min-width: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  position: fixed;
+  z-index: 1000;
+}
+
+.emoji-suggestions li {
+  align-items: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.emoji-suggestions li:hover {
+  background: var(--panel-hover);
+}
+
+.emoji-suggestions li[aria-selected="true"] {
+  background: var(--panel-selected);
+}
+
+.emoji-suggestion-symbol {
+  font-size: 20px;
+  line-height: 1.2;
+  text-align: center;
+  width: 26px;
+}
