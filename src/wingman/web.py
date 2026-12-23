@@ -6,6 +6,7 @@ import hashlib
 import hmac
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,7 +22,9 @@ from wingman.db.comment_store import connect_database, sync_comments
 from wingman.db.automation_repository import AutomationRepository
 from wingman.db.automation_analytics import get_automation_analytics
 from wingman.youtube.sync import api_error_message, get_authenticated_youtube_client
+from wingman.db.decisions import list_decisions
 from wingman.db.inbox_repository import Comment, CommentRepository
+from wingman.lanes import LANE_TITLES, lane_for, pick_today
 from wingman.ai.learning_service import (
     ExtractedPreference,
     PreferenceComparison,
@@ -31,7 +34,12 @@ from wingman.ai.learning_service import (
     format_video_response_guidance,
     parse_review_preferences,
 )
-from wingman.ai.production_classification import ClassificationRecord, classify_stored_comment
+from wingman.ai.lane_service import LaneService, format_examples
+from wingman.ai.production_classification import (
+    ClassificationRecord,
+    classify_stored_comment,
+    sort_stored_comment,
+)
 from wingman.ai.reply_service import ReplyGenerationService
 from wingman.db.video_catalog import (
     append_video_response_guidance,
@@ -72,6 +80,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         CLASSIFICATION_DRY_RUN=(
             os.getenv("WINGMAN_CLASSIFICATION_DRY_RUN", "false").strip().lower()
             not in {"0", "false", "no", "off"}
+        ),
+        LANES_ENABLED=(
+            os.getenv("WINGMAN_LANES", "false").strip().lower()
+            in {"1", "true", "yes", "on"}
         ),
     )
     if test_config:
@@ -152,6 +164,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
         return app.extensions["classification_service"]
 
+    def lane_service() -> LaneService:
+        if "lane_service" not in app.extensions:
+            app.extensions["lane_service"] = app.config.get(
+                "LANE_SERVICE"
+            ) or LaneService(model=app.config["OPENAI_MODEL"])
+        return app.extensions["lane_service"]
+
     def youtube_reply_service():
         configured_service = app.config.get("YOUTUBE_REPLY_SERVICE")
         if configured_service is not None:
@@ -199,10 +218,46 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if connection is not None:
             connection.close()
 
+    def replied_today() -> dict[str, int]:
+        midnight = datetime.now().astimezone().replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        since = midnight.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        counts: dict[str, int] = {}
+        for category in repository().categories_replied_since(since):
+            lane = lane_for(category)
+            if lane:
+                counts[lane] = counts.get(lane, 0) + 1
+        return counts
+
+    def video_filter_options(
+        comments: list[Comment], selected: set[str]
+    ) -> list[dict[str, Any]]:
+        """List the videos in this view, newest first, with how many comments."""
+        dates = repository().video_dates()
+        options: dict[str, dict[str, Any]] = {}
+        for comment in comments:
+            option = options.setdefault(
+                comment.video_id,
+                {
+                    "video_id": comment.video_id,
+                    "title": comment.video_title,
+                    "platform": comment.platform_label,
+                    "published_at": dates.get(comment.video_id, ""),
+                    "selected": comment.video_id in selected,
+                    "count": 0,
+                },
+            )
+            option["count"] += 1
+        return sorted(
+            options.values(), key=lambda option: option["published_at"], reverse=True
+        )
+
     @app.get("/")
     def inbox() -> str:
-        view = request.args.get("view", "inbox")
-        if view not in {"inbox", "ignored"}:
+        lanes_enabled = app.config["LANES_ENABLED"]
+        view = request.args.get("view", "today" if lanes_enabled else "inbox")
+        if view not in {"inbox", "ignored", "archived"} | ({"today"} if lanes_enabled else set()):
             abort(404)
         classified_by_id = {
             comment.comment_id: comment
@@ -227,8 +282,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 classification_model=record.classification_model,
                 classification_version=record.classification_version,
             )
-        if view == "ignored":
-            comments = repository().list_inbox_comments("ignored")
+        if view in {"ignored", "archived"}:
+            comments = repository().list_inbox_comments(view)
             unclassified_comments = []
         else:
             comments = sorted(
@@ -245,6 +300,32 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 for comment in repository().list_unclassified_inbox_comments()
                 if comment.comment_id not in dry_run_results
             ]
+        selected_videos = set(request.args.getlist("video"))
+        video_options = video_filter_options(
+            comments + unclassified_comments, selected_videos
+        )
+        if selected_videos:
+            comments = [
+                comment for comment in comments if comment.video_id in selected_videos
+            ]
+            unclassified_comments = [
+                comment
+                for comment in unclassified_comments
+                if comment.video_id in selected_videos
+            ]
+        waiting_count = len(comments) + len(unclassified_comments)
+        unsorted_count = len(unclassified_comments)
+        lane_headings: dict[str, str] = {}
+        repeat_counts: dict[str, int] = {}
+        if view == "today":
+            items = pick_today(comments, already_replied=replied_today())
+            for item in items:
+                if LANE_TITLES[item.lane] not in lane_headings.values():
+                    lane_headings[item.comment.comment_id] = LANE_TITLES[item.lane]
+                if item.repeats:
+                    repeat_counts[item.comment.comment_id] = item.repeats
+            comments = [item.comment for item in items]
+            unclassified_comments = []
         comments = [with_automation(comment) for comment in comments]
         unclassified_comments = [
             with_automation(comment) for comment in unclassified_comments
@@ -255,6 +336,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             unclassified_comments=unclassified_comments,
             failed_replies=app.extensions["reply_queue"].failed(),
             view=view,
+            lanes_enabled=lanes_enabled,
+            video_options=video_options,
+            selected_videos=sorted(selected_videos),
+            lane_headings=lane_headings,
+            repeat_counts=repeat_counts,
+            waiting_count=waiting_count,
+            unsorted_count=unsorted_count,
             classification_errors=app.extensions[
                 "production_classification_errors"
             ],
@@ -284,6 +372,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "production_classification_errors"
         ]
         try:
+            if app.config["LANES_ENABLED"]:
+                sort_stored_comment(
+                    repository(),
+                    lane_service(),
+                    comment_id,
+                    examples=format_examples(list_decisions(repository().connection)),
+                )
+                errors.pop(comment_id, None)
+                return
             record = classify_stored_comment(
                 repository(),
                 classification_service(),
@@ -362,12 +459,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.post("/jobs/classify")
     def run_classification_job():
+        selected_videos = set(request.form.getlist("video"))
         with closing(connect_database(app.config["DATABASE"])) as connection:
             comment_ids = [
                 comment.comment_id
                 for comment in CommentRepository(
                     connection
                 ).list_unclassified_inbox_comments()
+                if not selected_videos or comment.video_id in selected_videos
             ]
 
         def worker(
@@ -376,6 +475,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ) -> None:
             with closing(connect_database(app.config["DATABASE"])) as connection:
                 job_repository = CommentRepository(connection)
+                examples = (
+                    format_examples(list_decisions(connection))
+                    if app.config["LANES_ENABLED"]
+                    else ""
+                )
                 for index, comment_id in enumerate(comment_ids, start=1):
                     check_cancelled()
                     comment = job_repository.get_comment(comment_id)
@@ -384,6 +488,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         len(comment_ids),
                         f"Classifying {comment.author_display_name if comment else comment_id}",
                     )
+                    if app.config["LANES_ENABLED"]:
+                        sort_stored_comment(
+                            job_repository,
+                            lane_service(),
+                            comment_id,
+                            examples=examples,
+                        )
+                        update(index, len(comment_ids), "Lane saved")
+                        continue
                     classify_stored_comment(
                         job_repository,
                         classification_service(),
@@ -400,11 +513,29 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.post("/jobs/generate")
     def run_generation_job():
         rated_only = request.form.get("rated_only") == "1"
+        selected_videos = set(request.form.getlist("video"))
+        todays_ids = None
+        if app.config["LANES_ENABLED"] and request.form.get("scope") == "today":
+            # Pushback is left undrafted: the creator writes those personally.
+            todays_ids = {
+                item.comment.comment_id
+                for item in pick_today(
+                    [
+                        comment
+                        for comment in repository().list_classified_inbox_comments()
+                        if not selected_videos or comment.video_id in selected_videos
+                    ],
+                    already_replied=replied_today(),
+                )
+                if item.lane != "pushback"
+            }
         with closing(connect_database(app.config["DATABASE"])) as connection:
             candidates = [
                 comment
                 for comment in CommentRepository(connection).list_active_inbox_comments()
                 if not comment.draft_reply
+                and (not selected_videos or comment.video_id in selected_videos)
+                and (todays_ids is None or comment.comment_id in todays_ids)
                 and (
                     not rated_only
                     or (
@@ -1048,6 +1179,36 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if not update_video_summary(repository().connection, video_id, summary):
             abort(404)
         return redirect(url_for("video_contexts"))
+
+    @app.post("/comments/<comment_id>/archive-repeats")
+    def archive_repeats(comment_id: str):
+        """Clear everyone who made the same point, once one of them is answered."""
+        comment = repository().get_comment(comment_id)
+        if comment is None or not comment.main_point:
+            abort(404)
+        repository().archive(
+            [
+                other.comment_id
+                for other in repository().list_classified_inbox_comments()
+                if other.comment_id != comment_id
+                and other.video_id == comment.video_id
+                and lane_for(other.category) == lane_for(comment.category)
+                and (other.main_point or "").strip().casefold()
+                == comment.main_point.strip().casefold()
+            ]
+        )
+        return redirect(url_for("inbox", video=request.form.getlist("video")))
+
+    @app.post("/comments/<comment_id>/archive")
+    def toggle_archived(comment_id: str):
+        comment = repository().get_comment(comment_id)
+        if comment is None:
+            abort(404)
+        if comment.archived_at:
+            repository().unarchive(comment_id)
+        else:
+            repository().archive([comment_id])
+        return redirect(url_for("comment_detail", comment_id=comment_id))
 
     @app.post("/comments/<comment_id>/ignore")
     def toggle_ignored(comment_id: str):

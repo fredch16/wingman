@@ -44,6 +44,8 @@ INBOX_COLUMNS = {
     "creator_replied_at": "TEXT",
     "reply_status_checked_at": "TEXT",
     "reply_approved_at": "TEXT",
+    "main_point": "TEXT",
+    "archived_at": "TEXT",
 }
 
 

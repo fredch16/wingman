@@ -479,6 +479,32 @@ Instagram's flat comment response is reconstructed into conversations using
 parent IDs. Existing replies from `@charbonnierlabs` are detected during sync,
 so answered threads stay out of the active inbox.
 
+## Sort the inbox into lanes
+
+Set `WINGMAN_LANES=true` to replace the single ranked list with a **Today** view:
+5 gratitude, 7 technical, and 3 banter comments, with pushback listed separately.
+Quiet lanes give their places to busy ones, and comments making the same point on
+one video are grouped. **See all** still opens the full inbox.
+
+The classifier is shown a sample of comments you answered and skipped, read from
+the database when it runs. Test it against your past decisions first:
+
+```bash
+wingman backtest               # noise rules only, no API calls
+wingman backtest --sample 200  # also scores both classifiers, up to 400 API calls
+```
+
+Use **Filter by video** to show only some videos. Classify and Generate then act on
+those videos only.
+
+To clear a backlog without teaching the classifier that you disliked it, archive
+it instead of ignoring it. Archived comments stay under **Archived**, where you can
+reply or move them back. Without `--apply`, this only counts:
+
+```bash
+wingman archive-backlog --before 2026-12-01 --keep state/keep.txt --apply
+```
+
 ## Move inbox state between devices
 
 Wingman can save a consistent compressed database snapshot:

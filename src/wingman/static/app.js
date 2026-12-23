@@ -528,7 +528,9 @@
         : form.action;
       const method = methodOverride || form.method;
       const actionPath = new URL(action, document.baseURI).pathname;
-      const isIgnoreAction = actionPath.endsWith("/ignore");
+      const movedMessage = submitter?.dataset.movedMessage || "Conversation moved";
+      const isMoveAction = actionPath.endsWith("/ignore")
+        || actionPath.endsWith("/archive");
       const isPostAction = actionPath.endsWith("/reply")
         || actionPath.endsWith("/approve-and-post");
       const isGenerateAction = actionPath.endsWith("/generate-reply");
@@ -605,10 +607,10 @@
         || !selectedCommentId
         || selectedCommentId === activeCommentId;
       const completedPost = isPostAction && refreshed.querySelector(".reply-sent");
-      if ((isIgnoreAction || completedPost) && activeCardIndex >= 0) {
+      if ((isMoveAction || completedPost) && activeCardIndex >= 0) {
         const completedCard = cards[activeCardIndex];
         if (completedPost) showWorkflowToast("Reply posted successfully");
-        if (isIgnoreAction) showWorkflowToast("Conversation hidden");
+        if (isMoveAction) showWorkflowToast(movedMessage);
         await dismissCard(completedCard);
         cards.splice(activeCardIndex, 1);
         completedCard.remove();

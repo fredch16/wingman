@@ -47,6 +47,9 @@ class Comment:
     reply_status_checked_at: str | None
     reply_approved_at: str | None
     video_thumbnail_url: str = ""
+    like_count: int = 0
+    main_point: str | None = None
+    archived_at: str | None = None
     automation_id: int | None = None
     automation_keyword: str | None = None
     automation_reply: str | None = None
@@ -114,6 +117,7 @@ class CommentRepository:
             f"""
             {self._comment_select()}
             WHERE comments.is_ignored = 0
+              AND comments.archived_at IS NULL
               AND comments.status != 'replied'
               AND comments.has_creator_reply = 0
               AND {classification_filter}
@@ -135,19 +139,23 @@ class CommentRepository:
     def list_inbox_comments(self, filter_name: str = "all") -> list[Comment]:
         filters = {
             "all": (
-                "comments.is_ignored = 0 AND comments.status != 'replied' "
+                "comments.archived_at IS NULL AND comments.is_ignored = 0 AND comments.status != 'replied' "
                 "AND comments.has_creator_reply = 0"
             ),
             "new": (
-                "comments.is_ignored = 0 AND comments.status = 'new' "
+                "comments.archived_at IS NULL AND comments.is_ignored = 0 AND comments.status = 'new' "
                 "AND comments.has_creator_reply = 0"
             ),
             "needs_research": (
-                "comments.is_ignored = 0 AND comments.status != 'replied' "
+                "comments.archived_at IS NULL AND comments.is_ignored = 0 AND comments.status != 'replied' "
                 "AND comments.needs_research = 1 "
                 "AND comments.has_creator_reply = 0"
             ),
             "ignored": "comments.is_ignored = 1",
+            "archived": (
+                "comments.archived_at IS NOT NULL AND comments.is_ignored = 0 "
+                "AND comments.status != 'replied' AND comments.has_creator_reply = 0"
+            ),
             "replied": "comments.status = 'replied'",
         }
         if filter_name not in filters:
@@ -187,6 +195,9 @@ class CommentRepository:
                 comments.creator_replied_at,
                 comments.reply_status_checked_at
                 , comments.reply_approved_at
+                , comments.like_count
+                , comments.main_point
+                , comments.archived_at
             FROM comments
             LEFT JOIN videos ON videos.video_id = comments.video_id
             WHERE {filters[filter_name]}
@@ -240,6 +251,9 @@ class CommentRepository:
                 comments.creator_replied_at,
                 comments.reply_status_checked_at
                 , comments.reply_approved_at
+                , comments.like_count
+                , comments.main_point
+                , comments.archived_at
             FROM comments
             LEFT JOIN videos ON videos.video_id = comments.video_id
             WHERE comments.comment_id = ?
@@ -261,6 +275,49 @@ class CommentRepository:
             "is_ignored = 0, status = 'new'",
             (),
         )
+
+    def archive(
+        self, comment_ids: list[str], archived_at: str | None = None
+    ) -> int:
+        """Clear comments without recording a decision about them.
+
+        Ignoring means "not worth a reply" and is learned from. Archiving only
+        means "too late", so it leaves is_ignored and status alone.
+        """
+        with self.connection:
+            cursor = self.connection.executemany(
+                "UPDATE comments SET archived_at = ? "
+                "WHERE comment_id = ? AND archived_at IS NULL",
+                [(archived_at or utc_now(), item) for item in comment_ids],
+            )
+        return cursor.rowcount
+
+    def unarchive(self, comment_id: str) -> bool:
+        return self._update(comment_id, "archived_at = NULL", ())
+
+    def video_dates(self) -> dict[str, str]:
+        rows = self.connection.execute("SELECT video_id, published_at FROM videos")
+        return {row["video_id"]: row["published_at"] for row in rows}
+
+    def known_points(self, video_id: str, limit: int = 30) -> list[str]:
+        """Return the points viewers already made on a video, commonest first."""
+        rows = self.connection.execute(
+            """
+            SELECT main_point FROM comments
+            WHERE video_id = ? AND COALESCE(main_point, '') != ''
+            GROUP BY main_point ORDER BY COUNT(*) DESC, main_point LIMIT ?
+            """,
+            (video_id, limit),
+        ).fetchall()
+        return [row["main_point"] for row in rows]
+
+    def categories_replied_since(self, since: str) -> list[str]:
+        rows = self.connection.execute(
+            "SELECT category FROM comments "
+            "WHERE status = 'replied' AND category IS NOT NULL AND replied_at >= ?",
+            (since,),
+        ).fetchall()
+        return [row["category"] for row in rows]
 
     def mark_needs_research(
         self, comment_id: str, needs_research: bool = True
@@ -380,6 +437,7 @@ class CommentRepository:
         classification_model: str,
         classification_version: str,
         classified_at: str | None = None,
+        main_point: str | None = None,
     ) -> bool:
         return self._update(
             comment_id,
@@ -391,7 +449,8 @@ class CommentRepository:
             classification_reason = ?,
             classified_at = ?,
             classification_model = ?,
-            classification_version = ?
+            classification_version = ?,
+            main_point = ?
             """,
             (
                 category,
@@ -402,6 +461,7 @@ class CommentRepository:
                 classified_at or utc_now(),
                 classification_model,
                 classification_version,
+                main_point,
             ),
         )
 
@@ -456,6 +516,9 @@ class CommentRepository:
             creator_replied_at=row["creator_replied_at"],
             reply_status_checked_at=row["reply_status_checked_at"],
             reply_approved_at=row["reply_approved_at"],
+            like_count=row["like_count"],
+            main_point=row["main_point"],
+            archived_at=row["archived_at"],
         )
 
     @staticmethod
@@ -494,6 +557,9 @@ class CommentRepository:
                 comments.creator_replied_at,
                 comments.reply_status_checked_at
                 , comments.reply_approved_at
+                , comments.like_count
+                , comments.main_point
+                , comments.archived_at
             FROM comments
             LEFT JOIN videos ON videos.video_id = comments.video_id
         """

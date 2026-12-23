@@ -304,13 +304,26 @@
   {% endif %}
 
   <footer class="conversation-actions">
+    {% if not comment.is_ignored %}
+      <form class="async-form"
+            method="post"
+            action="{{ url_for('toggle_archived', comment_id=comment.comment_id) }}">
+        <button class="button quiet" type="submit"
+                data-moved-message="{{ 'Moved to inbox' if comment.archived_at else 'Conversation archived' }}">
+          {{ "Move to inbox" if comment.archived_at else "Archive conversation" }}
+        </button>
+      </form>
+    {% endif %}
+    {% if not comment.archived_at %}
     <form class="async-form"
           method="post"
           action="{{ url_for('toggle_ignored', comment_id=comment.comment_id) }}">
-      <button class="button quiet" type="submit">
+      <button class="button quiet" type="submit"
+              data-moved-message="{{ 'Moved to inbox' if comment.is_ignored else 'Conversation hidden' }}">
         {{ "Move to inbox" if comment.is_ignored else "Ignore conversation" }}
       </button>
     </form>
+    {% endif %}
   </footer>
 
   <details class="developer-panel">

@@ -27,8 +27,8 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Instrument+Sans:wdth,wght@75..100,400..700&amp;display=swap"
           rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='20261015-1') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261014-1') }}">
-    <script src="{{ url_for('static', filename='app.js', v='20261018-1') }}" defer></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261223-1') }}">
+    <script src="{{ url_for('static', filename='app.js', v='20261223-1') }}" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -39,7 +39,7 @@
           </span>
         </a>
         <nav class="primary-nav" aria-label="Primary navigation">
-          <a class="{{ 'active' if request.endpoint == 'inbox' and request.args.get('view', 'inbox') == 'inbox' }}"
+          <a class="{{ 'active' if request.endpoint == 'inbox' and request.args.get('view', 'inbox') not in ('ignored', 'archived') }}"
              href="{{ url_for('inbox') }}">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 5.5h16v13H4zM4 14h4l2 2h4l2-2h4"/>
@@ -52,6 +52,13 @@
               <circle cx="12" cy="12" r="8"/><path d="m6.4 6.4 11.2 11.2"/>
             </svg>
             <span>Ignored</span>
+          </a>
+          <a class="{{ 'active' if request.endpoint == 'inbox' and request.args.get('view') == 'archived' }}"
+             href="{{ url_for('inbox', view='archived') }}">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/>
+            </svg>
+            <span>Archived</span>
           </a>
           <a class="{{ 'active' if request.endpoint == 'video_contexts' }}"
              href="{{ url_for('video_contexts') }}">

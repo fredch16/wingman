@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ "Ignored" if view == "ignored" else "Inbox" }} · Wingman{% endblock %}
+{% block title %}{{ {"ignored": "Ignored", "archived": "Archived"}.get(view, "Inbox") }} · Wingman{% endblock %}
 {% block content %}
   {% set all_comments = comments + unclassified_comments %}
   <div class="inbox-layout">
@@ -7,10 +7,12 @@
       <header class="inbox-toolbar">
         <div>
           <span class="eyebrow">Workspace</span>
-          <h1>{{ "Ignored" if view == "ignored" else "Inbox" }}</h1>
+          <h1>{{ {"ignored": "Ignored", "archived": "Archived", "today": "Today"}.get(view, "Inbox") }}</h1>
           <p>
             {% if view == "ignored" %}
-              Conversations moved out of your active queue.
+              Conversations you chose not to answer.
+            {% elif view == "archived" %}
+              Cleared without a decision. You can still reply, or move them back.
             {% else %}
               <span id="conversation-count"
                     data-count="{{ all_comments|length }}">
@@ -20,10 +22,21 @@
               </span>
             {% endif %}
           </p>
+          {% if lanes_enabled and view in ("inbox", "today") %}
+            <p class="lane-switch">
+              {% if view == "today" %}
+                <a href="{{ url_for('inbox', view='inbox', video=selected_videos) }}">See all {{ waiting_count }}</a>
+                {% if unsorted_count %}· {{ unsorted_count }} not sorted yet{% endif %}
+              {% else %}
+                <a href="{{ url_for('inbox', video=selected_videos) }}">Back to today</a>
+              {% endif %}
+            </p>
+          {% endif %}
         </div>
-        {% if view == "inbox" and all_comments %}
+        {% if view in ("inbox", "today") and (all_comments or unsorted_count) %}
           <div class="inbox-batch-controls" aria-label="Inbox actions">
             <form class="background-job-form" method="post" action="{{ url_for('run_classification_job') }}">
+              {% for video_id in selected_videos %}<input type="hidden" name="video" value="{{ video_id }}">{% endfor %}
               <button class="batch-button batch-button-secondary" type="submit">
                 Classify
               </button>
@@ -31,10 +44,15 @@
             <form class="generate-batch-form background-job-form"
                   method="post"
                   action="{{ url_for('run_generation_job') }}">
-              <label class="generation-scope">
-                <input type="checkbox" name="rated_only" value="1">
-                <span>Only rated above 0.2</span>
-              </label>
+              {% for video_id in selected_videos %}<input type="hidden" name="video" value="{{ video_id }}">{% endfor %}
+              {% if view == "today" %}
+                <input type="hidden" name="scope" value="today">
+              {% else %}
+                <label class="generation-scope">
+                  <input type="checkbox" name="rated_only" value="1">
+                  <span>Only rated above 0.2</span>
+                </label>
+              {% endif %}
               <button class="batch-button batch-button-primary" type="submit">
                 Generate
               </button>
@@ -42,6 +60,36 @@
           </div>
         {% endif %}
       </header>
+
+      {% if video_options or selected_videos %}
+        <details class="video-filter">
+          <summary>
+            {% if selected_videos %}
+              Showing {{ selected_videos|length }} {{ "video" if selected_videos|length == 1 else "videos" }}
+            {% else %}
+              Filter by video
+            {% endif %}
+          </summary>
+          <form method="get" action="{{ url_for('inbox') }}">
+            <input type="hidden" name="view" value="{{ view }}">
+            <div class="video-filter-options">
+              {% for option in video_options %}
+                <label>
+                  <input type="checkbox" name="video" value="{{ option.video_id }}" {{ "checked" if option.selected }}>
+                  <span class="video-filter-title" title="{{ option.title }}">{{ option.title }}</span>
+                  <span class="video-filter-meta">{{ option.platform }} · {{ option.published_at[:10] }} · {{ option.count }}</span>
+                </label>
+              {% endfor %}
+            </div>
+            <div class="video-filter-actions">
+              <button class="batch-button batch-button-primary" type="submit">Show selected</button>
+              {% if selected_videos %}
+                <a href="{{ url_for('inbox', view=view) }}">Show all videos</a>
+              {% endif %}
+            </div>
+          </form>
+        </details>
+      {% endif %}
 
       {% if classification_dry_run %}
         <p class="dry-run-banner">Dry run · classifications reset on restart</p>
@@ -56,14 +104,29 @@
       {% if all_comments %}
         <div class="conversation-list" role="list">
           {% for comment in all_comments %}
+            {% if lane_headings.get(comment.comment_id) %}
+              <h2 class="lane-heading">{{ lane_headings[comment.comment_id] }}</h2>
+            {% endif %}
             {% include "_inbox_card.html" %}
+            {% if repeat_counts.get(comment.comment_id) %}
+              <form class="lane-repeats" method="post"
+                    action="{{ url_for('archive_repeats', comment_id=comment.comment_id) }}">
+                {% for video_id in selected_videos %}<input type="hidden" name="video" value="{{ video_id }}">{% endfor %}
+                <span>{{ repeat_counts[comment.comment_id] }} more say the same</span>
+                <button type="submit">Archive those</button>
+              </form>
+            {% endif %}
           {% endfor %}
         </div>
       {% else %}
         <div class="empty-state">
           <span>✓</span>
-          <h2>{{ "Nothing ignored" if view == "ignored" else "You're all caught up" }}</h2>
-          <p>{{ "Ignored conversations will appear here." if view == "ignored" else "No conversations need your attention right now." }}</p>
+          <h2>{{ {"ignored": "Nothing ignored", "archived": "Nothing archived"}.get(view, "You're all caught up") }}</h2>
+          <p>
+            {% if selected_videos %}Nothing here for the videos you selected.
+            {% elif view in ("ignored", "archived") %}{{ view|title }} conversations will appear here.
+            {% else %}No conversations need your attention right now.{% endif %}
+          </p>
         </div>
       {% endif %}
     </section>
