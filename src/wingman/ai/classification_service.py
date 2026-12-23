@@ -52,7 +52,11 @@ class ClassificationService:
         if client is None and not api_key:
             raise ValueError("OPENAI_API_KEY is missing from the environment.")
         self.client = client or OpenAI(api_key=api_key)
-        self.model = model or os.getenv("OPENAI_MODEL", "").strip() or "gpt-5.6-sol"
+        self.model = (
+            model
+            or os.getenv("OPENAI_CLASSIFICATION_MODEL", "").strip()
+            or "gpt-6-luna"
+        )
 
     def classify(
         self,
@@ -74,10 +78,6 @@ class ClassificationService:
                 {"role": "user", "content": user_input},
             ],
             text_format=CommentClassification,
-        )
-        LOGGER.info(
-            "Raw response:\n%s",
-            response.model_dump_json(indent=2, warnings=False),
         )
 
         classification = response.output_parsed

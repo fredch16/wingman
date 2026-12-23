@@ -66,7 +66,7 @@ class ClassificationPlaygroundRouteTests(unittest.TestCase):
             {
                 "TESTING": True,
                 "DATABASE": self.database_path,
-                "OPENAI_MODEL": "test-model",
+                "OPENAI_CLASSIFICATION_MODEL": "test-model",
                 "CLASSIFICATION_SERVICE": self.service,
             }
         )

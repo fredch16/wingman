@@ -22,7 +22,7 @@ from wingman.db.comment_store import connect_database, sync_comments
 from wingman.db.automation_repository import AutomationRepository
 from wingman.db.automation_analytics import get_automation_analytics
 from wingman.youtube.sync import api_error_message, get_authenticated_youtube_client
-from wingman.db.decisions import list_decisions
+from wingman.db.decisions import Decision, list_decisions
 from wingman.db.inbox_repository import Comment, CommentRepository
 from wingman.lanes import LANE_TITLES, lane_for, pick_today
 from wingman.ai.learning_service import (
@@ -40,6 +40,7 @@ from wingman.ai.production_classification import (
     classify_stored_comment,
     sort_stored_comment,
 )
+from wingman.ai.reply_prompt import has_gap
 from wingman.ai.reply_service import ReplyGenerationService
 from wingman.db.video_catalog import (
     append_video_response_guidance,
@@ -73,7 +74,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_mapping(
         DATABASE=os.getenv("DATABASE_PATH", "comments.db").strip() or "comments.db",
-        OPENAI_MODEL=os.getenv("OPENAI_MODEL", "").strip() or "gpt-5.6-sol",
+        OPENAI_MODEL=os.getenv("OPENAI_MODEL", "").strip() or "gpt-6.2-sol",
+        OPENAI_CLASSIFICATION_MODEL=(
+            os.getenv("OPENAI_CLASSIFICATION_MODEL", "").strip() or "gpt-6-luna"
+        ),
         CREATOR_PROFILE=(
             os.getenv("CREATOR_CONTEXT_FILE", "").strip() or "creator.md"
         ),
@@ -160,7 +164,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             app.extensions["classification_service"] = (
                 configured_service
                 if configured_service is not None
-                else ClassificationService(model=app.config["OPENAI_MODEL"])
+                else ClassificationService(
+                    model=app.config["OPENAI_CLASSIFICATION_MODEL"]
+                )
             )
         return app.extensions["classification_service"]
 
@@ -168,7 +174,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if "lane_service" not in app.extensions:
             app.extensions["lane_service"] = app.config.get(
                 "LANE_SERVICE"
-            ) or LaneService(model=app.config["OPENAI_MODEL"])
+            ) or LaneService(model=app.config["OPENAI_CLASSIFICATION_MODEL"])
         return app.extensions["lane_service"]
 
     def youtube_reply_service():
@@ -192,13 +198,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return configured_service
         return post_instagram_comment_reply
 
+    def past_decisions() -> list[Decision]:
+        with closing(connect_database(app.config["DATABASE"])) as connection:
+            return list_decisions(connection)
+
     def reply_generation_service() -> ReplyGenerationService:
         if "reply_generation_service" not in app.extensions:
             configured_service = app.config.get("REPLY_GENERATION_SERVICE")
             app.extensions["reply_generation_service"] = (
                 configured_service
                 if configured_service is not None
-                else ReplyGenerationService(model=app.config["OPENAI_MODEL"])
+                else ReplyGenerationService(
+                    model=app.config["OPENAI_MODEL"],
+                    load_decisions=past_decisions,
+                )
             )
         return app.extensions["reply_generation_service"]
 
@@ -719,6 +732,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             abort(404)
         return redirect(url_for("comment_detail", comment_id=comment_id))
 
+    def unfinished_reply(comment_id: str, text: str) -> bool:
+        """Stop a draft with a gap left for the creator from going out."""
+        if not has_gap(text):
+            return False
+        app.extensions["reply_errors"][comment_id] = (
+            "Fill in or remove the [FILL: …] part before posting."
+        )
+        return True
+
     @app.post("/comments/<comment_id>/approve-reply")
     def approve_reply(comment_id: str):
         edited_draft = request.form.get("draft_reply")
@@ -727,6 +749,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 comment_id, edited_draft.strip() or None
             ):
                 abort(404)
+        comment = repository().get_comment(comment_id)
+        if comment and unfinished_reply(comment_id, comment.draft_reply or ""):
+            return redirect(url_for("comment_detail", comment_id=comment_id))
         if not repository().approve_draft_reply(comment_id):
             abort(400)
         return redirect(url_for("comment_detail", comment_id=comment_id))
@@ -738,6 +763,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             abort(400)
         if not repository().update_draft_reply(comment_id, edited_draft):
             abort(404)
+        if unfinished_reply(comment_id, edited_draft):
+            return redirect(url_for("comment_detail", comment_id=comment_id))
         if not repository().approve_draft_reply(comment_id):
             abort(400)
         return post_reply(comment_id)
@@ -1253,6 +1280,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             app.extensions["reply_errors"][comment_id] = "Reply text cannot be empty."
             app.extensions["reply_drafts"][comment_id] = reply_text
             return redirect(url_for("comment_detail", comment_id=comment_id))
+        if unfinished_reply(comment_id, reply_text):
+            app.extensions["reply_drafts"][comment_id] = reply_text
+            return redirect(url_for("comment_detail", comment_id=comment_id))
 
         if not app.config.get("TESTING") or app.config.get("ASYNC_POSTS"):
             queue: ReplyQueue = app.extensions["reply_queue"]
@@ -1331,7 +1361,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             errors=app.extensions["classification_errors"],
             previous_results=app.extensions["previous_classification_results"],
             previous_errors=app.extensions["previous_classification_errors"],
-            model=app.config["OPENAI_MODEL"],
+            model=app.config["OPENAI_CLASSIFICATION_MODEL"],
         )
 
     def classify_playground_comment(

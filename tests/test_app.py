@@ -852,6 +852,22 @@ class InboxRouteTests(unittest.TestCase):
             b"Full text for comment-new", self.client.get("/").data
         )
 
+    def test_draft_with_an_open_gap_is_never_posted(self) -> None:
+        self.client.post("/comments/comment-new/generate-reply")
+        text = "the relay is rated for [FILL: relay rating]"
+
+        for path in ("reply", "approve-and-post", "approve-reply"):
+            response = self.client.post(
+                f"/comments/comment-new/{path}",
+                data={"draft_reply": text},
+                follow_redirects=True,
+            )
+            self.assertIn("Fill in or remove the [FILL", response.get_data(as_text=True))
+
+        self.assertEqual(self.reply_calls, [])
+        self.assertNotIn(self.row("comment-new")["status"], ("approved", "replied"))
+        self.assertEqual(self.row("comment-new")["draft_reply"], text)
+
     def test_approves_and_posts_editor_text_in_one_action(self) -> None:
         self.client.post("/comments/comment-new/generate-reply")
 

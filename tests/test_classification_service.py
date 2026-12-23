@@ -70,7 +70,6 @@ class ClassificationServiceTests(unittest.TestCase):
         )
         output = "\n".join(logs.output)
         self.assertIn("Classification prompt", output)
-        self.assertIn("Raw response", output)
         self.assertIn("Parsed JSON", output)
 
     def test_classify_can_compare_with_previous_prompt(self) -> None:

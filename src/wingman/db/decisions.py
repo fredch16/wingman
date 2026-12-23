@@ -20,6 +20,7 @@ class Decision:
     replied: bool
     reply: str
     priority: float | None
+    draft: str = ""
 
 
 def list_decisions(connection: sqlite3.Connection) -> list[Decision]:
@@ -41,7 +42,8 @@ def list_decisions(connection: sqlite3.Connection) -> list[Decision]:
         f"""
         SELECT c.comment_id, c.video_id, COALESCE(v.title, c.video_id) AS title,
                c.text, c.published_at, c.like_count, c.has_creator_reply, c.status,
-               COALESCE(c.final_reply, '') AS reply, c.priority
+               COALESCE(c.final_reply, '') AS reply, c.priority,
+               COALESCE(c.original_draft_reply, '') AS draft
         FROM comments c LEFT JOIN videos v ON v.video_id = c.video_id
         WHERE (c.is_ignored = 0) = (c.has_creator_reply = 1 OR c.status = 'replied')
           AND LOWER(c.author_display_name) NOT IN (?, ?)
@@ -72,6 +74,7 @@ def list_decisions(connection: sqlite3.Connection) -> list[Decision]:
             replied=bool(row["has_creator_reply"]) or row["status"] == "replied",
             reply=row["reply"],
             priority=float(row["priority"]) if row["priority"] is not None else None,
+            draft=row["draft"],
         )
         for row in rows
     ]

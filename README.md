@@ -651,6 +651,6 @@ These files are intentionally ignored and must not be committed:
 - virtual environments and Python caches
 
 Set `CREATOR_CONTEXT_FILE` only when the creator profile should live somewhere
-other than the root `creator.md`. Set `OPENAI_MODEL` to override the configured
-model, and use `WINGMAN_CLASSIFICATION_DRY_RUN=true` for temporary,
+other than the root `creator.md`. `OPENAI_MODEL` writes replies and learns
+preferences, `OPENAI_CLASSIFICATION_MODEL` sorts comments. Use `WINGMAN_CLASSIFICATION_DRY_RUN=true` for temporary,
 process-local classification experiments.

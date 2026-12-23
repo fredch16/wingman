@@ -84,7 +84,7 @@ class PreferenceLearningService:
         if client is None and not api_key:
             raise ValueError("OPENAI_API_KEY is missing from the environment.")
         self.client = client or OpenAI(api_key=api_key)
-        self.model = model or os.getenv("OPENAI_MODEL", "").strip() or "gpt-5.6-sol"
+        self.model = model or os.getenv("OPENAI_MODEL", "").strip() or "gpt-6.2-sol"
 
     def extract_preferences(
         self, comparison: PreferenceComparison
@@ -112,10 +112,6 @@ class PreferenceLearningService:
             model=self.model,
             input=prompt_input,
             text_format=ExtractedPreferences,
-        )
-        LOGGER.info(
-            "Raw preference learning response: %s",
-            response.model_dump_json(indent=2, warnings=False),
         )
         parsed = response.output_parsed
         if parsed is None:
