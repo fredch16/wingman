@@ -26,6 +26,7 @@ def thread(comment_id: str) -> dict[str, Any]:
                 "snippet": {
                     "authorDisplayName": "Author",
                     "authorChannelId": {"value": "channel-id"},
+                    "authorProfileImageUrl": "https://yt3.ggpht.com/a=s48-c",
                     "textDisplay": f"Text for {comment_id}",
                     "likeCount": 2,
                     "publishedAt": "2026-07-25T10:00:00Z",
@@ -81,6 +82,9 @@ class PaginationTests(unittest.TestCase):
 
         self.assertEqual(result.pages_fetched, 1)
         self.assertEqual([comment.comment_id for comment in result.comments], ["one"])
+        self.assertEqual(
+            result.comments[0].author_avatar_url, "https://yt3.ggpht.com/a=s48-c"
+        )
 
     def test_multiple_pages(self) -> None:
         youtube = youtube_client(

@@ -2689,3 +2689,73 @@ input::placeholder {
   text-align: center;
   width: 26px;
 }
+
+/* Author pictures. The initial sits underneath, so it shows while a picture
+   loads, when one is gone, and for Instagram, which does not share them. */
+.avatar {
+  --tone: var(--cyan);
+  align-items: center;
+  background: color-mix(in srgb, var(--tone) 18%, var(--surface-raised));
+  border-radius: 50%;
+  color: var(--tone);
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 700;
+  height: 30px;
+  justify-content: center;
+  letter-spacing: 0;
+  line-height: 1;
+  overflow: hidden;
+  position: relative;
+  width: 30px;
+}
+
+.avatar img {
+  background: var(--surface-raised);
+  height: 100%;
+  inset: 0;
+  object-fit: cover;
+  position: absolute;
+  width: 100%;
+}
+
+.avatar-tone-1 { --tone: var(--amber); }
+.avatar-tone-2 { --tone: var(--blue); }
+.avatar-tone-3 { --tone: var(--critical); }
+.avatar-tone-4 { --tone: var(--signal); }
+.avatar-tone-5 { --tone: var(--muted); }
+
+.card-identity { gap: 9px; }
+
+.card-identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comment-byline .avatar {
+  font-size: 16px;
+  height: 40px;
+  width: 40px;
+}
+
+@media (max-width: 760px) {
+  .comment-byline {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .comment-byline .avatar {
+    font-size: 13px;
+    height: 32px;
+    width: 32px;
+  }
+
+  .comment-byline strong {
+    max-width: calc(100% - 42px);
+    overflow-wrap: anywhere;
+  }
+
+  .comment-byline time { white-space: nowrap; }
+}

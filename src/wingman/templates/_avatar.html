@@ -1,0 +1,4 @@
+<span class="avatar avatar-tone-{{ comment.avatar_tone }}" aria-hidden="true">
+  {{- comment.avatar_initial -}}
+  {% if comment.avatar_url %}<img src="{{ comment.avatar_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">{% endif -%}
+</span>

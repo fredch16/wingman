@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
 
@@ -218,13 +219,34 @@ class InboxRouteTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail("Background job did not finish")
 
+    def test_authors_have_a_picture_or_an_initial(self) -> None:
+        with closing(connect_database(self.database_path)) as connection:
+            connection.execute(
+                "UPDATE comments SET author_avatar_url = ? WHERE comment_id = ?",
+                ("https://yt3.ggpht.com/a=s48-c-k", "comment-new"),
+            )
+            connection.execute(
+                "UPDATE comments SET author_avatar_url = ?, author_display_name = ? "
+                "WHERE comment_id = ?",
+                ("javascript:alert(1)", "@_zoe", "comment-low"),
+            )
+            connection.commit()
+
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn('src="https://yt3.ggpht.com/a=s96-c-k"', page)
+        self.assertNotIn("javascript:alert(1)", page)
+        self.assertRegex(page, r'avatar-tone-\d" aria-hidden="true">Z\s*</span>')
+
+        detail = self.client.get("/comments/comment-new").get_data(as_text=True)
+        self.assertIn('src="https://yt3.ggpht.com/a=s96-c-k"', detail)
+
     def test_inbox_lists_ranked_classified_comments_and_debug_fields(self) -> None:
         response = self.client.get("/")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/static/app.js?v=20261223-1", response.data)
         self.assertIn(b"/static/styles.css?v=20261015-1", response.data)
-        self.assertIn(b"/static/editorial.css?v=20261223-2", response.data)
+        self.assertIn(b"/static/editorial.css?v=20261226-1", response.data)
         self.assertIn(b"/static/emoji.js?v=20261223-1", response.data)
         self.assertIn(b"Full text for comment-new", response.data)
         self.assertIn(b"Full text for comment-low", response.data)

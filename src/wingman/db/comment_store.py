@@ -46,6 +46,7 @@ INBOX_COLUMNS = {
     "reply_approved_at": "TEXT",
     "main_point": "TEXT",
     "archived_at": "TEXT",
+    "author_avatar_url": "TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -145,6 +146,8 @@ def sync_comments(
         for comment in unique_comments.values():
             values = asdict(comment)
             values.setdefault("platform", "youtube")
+            # Instagram does not share pictures of the people who comment.
+            values.setdefault("author_avatar_url", "")
             existing = connection.execute(
                 f"SELECT {', '.join(COMMENT_FIELDS)} "
                 "FROM comments WHERE comment_id = ?",
@@ -168,12 +171,12 @@ def sync_comments(
                     comment_id, platform, thread_id, video_id, author_display_name,
                     author_channel_id, text, like_count, published_at, updated_at,
                     total_reply_count, can_reply, is_public, first_seen_at,
-                    last_seen_at
+                    last_seen_at, author_avatar_url
                 ) VALUES (
                     :comment_id, :platform, :thread_id, :video_id, :author_display_name,
                     :author_channel_id, :text, :like_count, :published_at,
                     :updated_at, :total_reply_count, :can_reply, :is_public,
-                    :first_seen_at, :last_seen_at
+                    :first_seen_at, :last_seen_at, :author_avatar_url
                 )
                 ON CONFLICT(comment_id) DO UPDATE SET
                     platform = excluded.platform,
@@ -188,7 +191,11 @@ def sync_comments(
                     total_reply_count = excluded.total_reply_count,
                     can_reply = excluded.can_reply,
                     is_public = excluded.is_public,
-                    last_seen_at = excluded.last_seen_at
+                    last_seen_at = excluded.last_seen_at,
+                    author_avatar_url = COALESCE(
+                        NULLIF(excluded.author_avatar_url, ''),
+                        comments.author_avatar_url
+                    )
                 """,
                 {
                     **values,

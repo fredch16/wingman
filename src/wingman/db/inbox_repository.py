@@ -53,6 +53,7 @@ class Comment:
     automation_id: int | None = None
     automation_keyword: str | None = None
     automation_reply: str | None = None
+    author_avatar_url: str = ""
 
     @property
     def source_url(self) -> str:
@@ -62,6 +63,24 @@ class Comment:
             f"https://www.youtube.com/watch?v={self.video_id}"
             f"&lc={self.comment_id}"
         )
+
+    @property
+    def avatar_url(self) -> str:
+        """The author's picture, sharp enough for high-density screens."""
+        if not self.author_avatar_url.startswith("https://"):
+            return ""
+        return self.author_avatar_url.replace("=s48-", "=s96-")
+
+    @property
+    def avatar_initial(self) -> str:
+        """The letter shown when there is no picture."""
+        letters = (char for char in self.author_display_name if char.isalnum())
+        return next(letters, "?").upper()
+
+    @property
+    def avatar_tone(self) -> int:
+        """One of six colours, always the same one for the same person."""
+        return sum(self.author_display_name.casefold().encode()) % 6
 
     @property
     def platform_label(self) -> str:
@@ -173,6 +192,7 @@ class CommentRepository:
                 comments.thread_id,
                 comments.total_reply_count,
                 comments.author_display_name,
+                comments.author_avatar_url,
                 comments.text,
                 comments.published_at,
                 comments.status,
@@ -229,6 +249,7 @@ class CommentRepository:
                 comments.thread_id,
                 comments.total_reply_count,
                 comments.author_display_name,
+                comments.author_avatar_url,
                 comments.text,
                 comments.published_at,
                 comments.status,
@@ -519,6 +540,7 @@ class CommentRepository:
             like_count=row["like_count"],
             main_point=row["main_point"],
             archived_at=row["archived_at"],
+            author_avatar_url=row["author_avatar_url"],
         )
 
     @staticmethod
@@ -535,6 +557,7 @@ class CommentRepository:
                 comments.thread_id,
                 comments.total_reply_count,
                 comments.author_display_name,
+                comments.author_avatar_url,
                 comments.text,
                 comments.published_at,
                 comments.status,

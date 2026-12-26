@@ -177,6 +177,16 @@ class CommentStoreTests(unittest.TestCase):
         self.assertEqual(row["first_seen_at"], "2026-07-25T12:00:00Z")
         self.assertEqual(row["last_seen_at"], "2026-07-25T13:00:00Z")
 
+    def test_a_later_sync_without_a_picture_keeps_the_known_one(self) -> None:
+        url = "https://yt3.ggpht.com/a=s48-c"
+        sync_comments(self.connection, [replace(comment(), author_avatar_url=url)])
+        sync_comments(self.connection, [comment()])
+
+        row = self.connection.execute(
+            "SELECT author_avatar_url FROM comments"
+        ).fetchone()
+        self.assertEqual(row["author_avatar_url"], url)
+
 
 if __name__ == "__main__":
     unittest.main()

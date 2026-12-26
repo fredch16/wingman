@@ -46,6 +46,7 @@
     <div class="original-comment-copy">
       <span class="eyebrow">Original comment</span>
       <div class="comment-byline">
+        {% include "_avatar.html" %}
         <strong>{{ comment.author_display_name }}</strong>
         <time datetime="{{ comment.published_at }}">{{ comment.published_at[:10] }}</time>
       </div>

@@ -54,6 +54,7 @@ class Comment:
     total_reply_count: int
     can_reply: bool
     is_public: bool
+    author_avatar_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -192,6 +193,7 @@ def comment_from_thread(thread: dict[str, Any]) -> Comment:
         total_reply_count=thread_snippet.get("totalReplyCount", 0),
         can_reply=thread_snippet.get("canReply", False),
         is_public=thread_snippet.get("isPublic", False),
+        author_avatar_url=comment_snippet.get("authorProfileImageUrl") or "",
     )
 
 
