@@ -15,8 +15,8 @@ from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 
 from wingman.db.comment_store import connect_database
-from wingman.db.automation_repository import AutomationRepository
 from wingman.db.video_catalog import create_videos_table
+from wingman.instagram.catchup import run_catch_up
 from wingman.youtube.automation import run_youtube_auto_replies
 from wingman.youtube.sync import api_error_message, get_authenticated_youtube_client, sync_videos
 
@@ -49,17 +49,6 @@ def enabled_youtube_video_ids(connection: sqlite3.Connection) -> list[str]:
     return [row[0] for row in connection.execute(
         "SELECT video_id FROM videos WHERE platform = 'youtube' AND is_enabled = 1 ORDER BY published_at DESC"
     )]
-
-
-def automated_youtube_video_ids(connection: sqlite3.Connection) -> set[str]:
-    """Videos with an enabled YouTube keyword rule, including legacy prefills."""
-    AutomationRepository(connection)
-    return {row[0] for row in connection.execute(
-        """SELECT DISTINCT a.video_id FROM automations a
-           JOIN videos v ON v.video_id = a.video_id
-           WHERE v.platform = 'youtube' AND a.is_enabled = 1
-             AND (a.mode IN ('prefill', 'youtube_reply') OR a.mode = '')"""
-    )}
 
 
 def fetch_video_comment_counts(
@@ -111,7 +100,6 @@ def watch_comments(
         return WatchSummary(0, 0, 0, 0, 0, 0)
     current_time = now or datetime.now(timezone.utc)
     counts, requests = fetch_video_comment_counts(youtube, video_ids)
-    automated_ids = automated_youtube_video_ids(connection)
     scanned = skipped = failed = new_comments = auto_sent = auto_failed = 0
     print(f"Checked comment counts for {len(video_ids)} YouTube videos in {requests} API request(s).")
     for video_id in video_ids:
@@ -130,22 +118,10 @@ def watch_comments(
             ) >= reconcile_after
         )
         changed = previous is None or previous["comment_count"] != count
-        delta = count - previous["comment_count"] if previous and previous["comment_count"] is not None and count is not None else 0
-        hours_since_scan = (
-            current_time - datetime.fromisoformat(previous["full_scan_at"].replace("Z", "+00:00"))
-        ) if previous else timedelta.max
-        batch_ready = (
-            delta >= 5 or (delta >= 2 and hours_since_scan >= timedelta(hours=3))
-        )
-        should_scan = refresh or overdue or (
-            batch_ready if video_id in automated_ids else changed
-        )
+        should_scan = refresh or overdue or changed
         if not should_scan:
             skipped += 1
-            if video_id in automated_ids and delta > 0:
-                print(f"{video_id}: {delta} count increase(s) since last scan; waiting for batch threshold.")
-            else:
-                print(f"{video_id}: count unchanged ({count}); skipping comment fetch.")
+            print(f"{video_id}: count unchanged ({count}); skipping comment fetch.")
             with connection:
                 connection.execute(
                     "UPDATE youtube_comment_watch SET count_checked_at = ? WHERE video_id = ?",
@@ -155,7 +131,6 @@ def watch_comments(
         reason = (
             "manual refresh" if refresh else
             "reconciliation due" if overdue else
-            "automation batch threshold reached" if video_id in automated_ids else
             "count changed"
         )
         print(f"{video_id}: {reason}; fetching comments...")
@@ -195,6 +170,7 @@ def watch_comments(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Check YouTube, then let Instagram catch up when its hourly check is due."""
     load_dotenv(".env")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", default=os.getenv("DATABASE_PATH", "").strip() or "comments.db")
@@ -203,6 +179,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.reconcile_hours < 1:
         parser.error("--reconcile-hours must be at least 1")
+    # One platform failing must not keep the other from being checked.
+    results = [watch_youtube(args)]
+    try:
+        results.append(run_catch_up(args.database))
+    except sqlite3.Error as error:
+        print(f"Instagram catch-up failed: {error}", file=sys.stderr)
+        results.append(False)
+    return 0 if all(results) else 1
+
+
+def watch_youtube(args: argparse.Namespace) -> bool:
     try:
         youtube = get_authenticated_youtube_client()
         connection = connect_database(args.database)
@@ -217,14 +204,14 @@ def main(argv: list[str] | None = None) -> int:
     except (HttpError, RefreshError, TransportError, sqlite3.Error, ValueError) as error:
         message = api_error_message(error) if isinstance(error, HttpError) else str(error)
         print(f"YouTube watch failed: {message}", file=sys.stderr)
-        return 1
+        return False
     print(
         f"Done: {summary.videos_checked} checked, {summary.videos_scanned} scanned, "
         f"{summary.videos_skipped} unchanged, {summary.videos_failed} failed, "
         f"{summary.new_comments} new comments, {summary.auto_replies_sent} auto-replies sent, "
         f"{summary.auto_replies_failed} auto-replies failed."
     )
-    return 1 if summary.videos_failed or summary.auto_replies_failed else 0
+    return not (summary.videos_failed or summary.auto_replies_failed)
 
 
 if __name__ == "__main__":

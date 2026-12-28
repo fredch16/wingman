@@ -27,7 +27,7 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Instrument+Sans:wdth,wght@75..100,400..700&amp;display=swap"
           rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='20261015-1') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261226-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261228-1') }}">
     <script src="{{ url_for('static', filename='app.js', v='20261223-1') }}" defer></script>
     <script src="{{ url_for('static', filename='emoji-data.js', v='20261223-1') }}" defer></script>
     <script src="{{ url_for('static', filename='emoji.js', v='20261223-1') }}" defer></script>
@@ -129,7 +129,20 @@
           </a>
         </div>
       </aside>
-      <main>{% block content %}{% endblock %}</main>
+      <main>
+        {%- if instagram_warning %}
+        <p class="connection-warning" role="alert">
+          {% if instagram_warning.token_rejected %}
+            <strong>Instagram's access token has stopped working.</strong>
+            New comments won't arrive until you replace it. Failing since {{ instagram_failing_since }}.
+          {% else %}
+            <strong>Wingman can't check Instagram.</strong>
+            Some new comments may be missing. Failing since {{ instagram_failing_since }}: {{ instagram_warning.error }}
+          {% endif %}
+        </p>
+        {%- endif %}
+        {% block content %}{% endblock %}
+      </main>
     </div>
   </body>
 </html>

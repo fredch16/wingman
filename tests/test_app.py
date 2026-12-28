@@ -246,7 +246,7 @@ class InboxRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/static/app.js?v=20261223-1", response.data)
         self.assertIn(b"/static/styles.css?v=20261015-1", response.data)
-        self.assertIn(b"/static/editorial.css?v=20261226-1", response.data)
+        self.assertIn(b"/static/editorial.css?v=20261228-1", response.data)
         self.assertIn(b"/static/emoji.js?v=20261223-1", response.data)
         self.assertIn(b"Full text for comment-new", response.data)
         self.assertIn(b"Full text for comment-low", response.data)

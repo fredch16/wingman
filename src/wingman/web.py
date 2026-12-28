@@ -54,6 +54,7 @@ from wingman.instagram.client import (
     InstagramClient,
     post_comment_reply as post_instagram_comment_reply,
 )
+from wingman.instagram.catchup import instagram_warning
 from wingman.instagram.sync import main as sync_instagram
 from wingman.instagram.sync import account_id_from_env, comment_from_api, video_from_media
 from wingman.instagram.automation import run_automation, handle_opt_in, deliver_comment
@@ -230,6 +231,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         connection: sqlite3.Connection | None = g.pop("database", None)
         if connection is not None:
             connection.close()
+
+    @app.context_processor
+    def connection_warning() -> dict[str, Any]:
+        warning = instagram_warning(repository().connection)
+        since = (
+            datetime.fromisoformat(warning.failing_since).astimezone()
+            if warning else None
+        )
+        return {
+            "instagram_warning": warning,
+            "instagram_failing_since": f"{since.day} {since:%b, %H:%M}" if since else "",
+        }
 
     def replied_today() -> dict[str, int]:
         midnight = datetime.now().astimezone().replace(

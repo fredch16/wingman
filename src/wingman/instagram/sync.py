@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from dotenv import load_dotenv
 
-from wingman.db.comment_store import connect_database, sync_comments
+from wingman.db.comment_store import SyncSummary, connect_database, sync_comments
 from wingman.db.video_catalog import (
     Video,
     comments_checked_recently,
@@ -144,6 +145,46 @@ def group_comment_threads(
     return roots, replies_by_root
 
 
+def sync_media_comments(
+    client: InstagramClient,
+    connection: sqlite3.Connection,
+    media_id: str,
+    creator_username: str,
+) -> SyncSummary:
+    """Store one post's comments and which of them the creator already answered."""
+    roots, replies_by_root = group_comment_threads(client.comments(media_id))
+    summary = sync_comments(
+        connection,
+        [
+            comment_from_api(
+                comment, media_id, len(replies_by_root.get(str(comment["id"]), []))
+            )
+            for comment in roots
+        ],
+    )
+    for source in roots:
+        reply = creator_reply(
+            replies_by_root.get(str(source["id"]), []), creator_username
+        )
+        if reply is None:
+            continue
+        timestamp = str(reply.get("timestamp") or "")
+        connection.execute(
+            """
+            UPDATE comments
+            SET has_creator_reply = 1,
+                creator_reply_id = ?,
+                creator_replied_at = ?,
+                reply_status_checked_at = ?
+            WHERE comment_id = ?
+            """,
+            (str(reply["id"]), timestamp, timestamp, str(source["id"])),
+        )
+    mark_comments_checked(connection, media_id)
+    connection.commit()
+    return summary
+
+
 def sync_instagram(
     client: InstagramClient,
     database_path: str,
@@ -178,40 +219,11 @@ def sync_instagram(
                     f"(checked within {minutes} minutes; use --refresh)"
                 )
                 continue
-            api_comments = client.comments(media_id)
-            roots, replies_by_root = group_comment_threads(api_comments)
-            comments = [
-                comment_from_api(
-                    comment,
-                    media_id,
-                    len(replies_by_root.get(str(comment["id"]), [])),
-                )
-                for comment in roots
-            ]
-            sync_comments(connection, comments)
-            comment_count += len(comments)
-            for source in roots:
-                reply = creator_reply(
-                    replies_by_root.get(str(source["id"]), []),
-                    creator_username,
-                )
-                if reply is None:
-                    continue
-                timestamp = str(reply.get("timestamp") or "")
-                connection.execute(
-                    """
-                    UPDATE comments
-                    SET has_creator_reply = 1,
-                        creator_reply_id = ?,
-                        creator_replied_at = ?,
-                        reply_status_checked_at = ?
-                    WHERE comment_id = ?
-                    """,
-                    (str(reply["id"]), timestamp, timestamp, str(source["id"])),
-                )
-            mark_comments_checked(connection, media_id)
-            connection.commit()
-            print(f"Instagram {media_id}: synchronized {len(comments)} comments")
+            summary = sync_media_comments(
+                client, connection, media_id, creator_username
+            )
+            comment_count += summary.fetched
+            print(f"Instagram {media_id}: synchronized {summary.fetched} comments")
     finally:
         connection.close()
     return len(media), comment_count

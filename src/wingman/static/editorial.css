@@ -2759,3 +2759,32 @@ input::placeholder {
 
   .comment-byline time { white-space: nowrap; }
 }
+
+.connection-warning {
+  background: #f7e9e5;
+  border-bottom: 1px solid var(--critical);
+  color: var(--critical);
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: 10px 22px;
+}
+
+[data-theme="dark"] .connection-warning { background: #35201e; color: #f4a09a; }
+
+/* The inbox fills the window, so it has to give the warning its share. */
+main:has(> .connection-warning + .inbox-layout) {
+  display: flex;
+  flex-direction: column;
+}
+
+.connection-warning + .inbox-layout {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+@media (max-width: 760px) {
+  main:has(> .connection-warning + .inbox-layout) { height: calc(100vh - 54px); }
+}

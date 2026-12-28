@@ -112,13 +112,8 @@ paused, enabled, or deleted from the same page.
 For YouTube, choose **YouTube auto-reply** instead of Inbox prefill to post a
 configured public reply when a future comment on the selected video matches a
 keyword. This mode is opt-in per video; comments from before the rule was
-created, edited, or re-enabled are not sent. Videos with an enabled YouTube
-keyword rule are checked cheaply every ten minutes, but Wingman fetches their
-full comments only when the total video comment count rises by at least five,
-or by at least two after three hours since the last full scan. The 24-hour
-reconciliation and manual `--refresh` still force a scan. YouTube's total
-includes replies, so a count increase may produce no new top-level comments.
-Automatic replies arrive only after a full scan, not instantly.
+created, edited, or re-enabled are not sent. Replies go out with the ten-minute
+comment check described below, not instantly.
 Wingman records each attempt to prevent duplicates, skips creator comments and
 threads that already have replies, and shows failures in Automations activity.
 Failed or interrupted sends are never automatically retried because the
@@ -412,10 +407,8 @@ python3 -m wingman.youtube.watch
 ```
 
 This checks the comment counts of enabled **YouTube** videos in batches of up
-to 50. Videos without an enabled keyword automation fetch comments when the
-count changes; videos with an enabled keyword automation use the five-comment
-or two-after-three-hours batch threshold above. All videos still get a 24-hour
-safety scan. The first run scans each enabled YouTube video to establish a baseline.
+to 50 and fetches a video's comments when its count changes. All videos still
+get a 24-hour safety scan. The first run scans each enabled YouTube video to establish a baseline.
 Use `--refresh` for an immediate full scan, or `--reconcile-hours N` to adjust
 the safety interval. The command is one-shot. On the Pi, the optional
 `deploy/wingman-youtube-watch.timer` runs it roughly every ten minutes. Install
@@ -428,8 +421,9 @@ sudo systemctl enable --now wingman-youtube-watch.timer
 systemctl list-timers wingman-youtube-watch.timer
 ```
 
-The check updates the inbox and existing review-first keyword prefills; it **does not
-automatically post YouTube replies**. Counts are a cheap signal, not proof that
+The check updates the inbox and posts replies only for enabled **YouTube
+auto-reply** rules. YouTube's total includes replies, so a count increase may
+produce no new top-level comments. Counts are a cheap signal, not proof that
 no comments changed: deletions or new replies can affect the total, so the
 periodic reconciliation remains important.
 
@@ -437,7 +431,17 @@ Synchronization is resilient across videos: disabled comments, empty results,
 or a failure on one video do not stop later videos. Successful comment and reply
 checks are committed incrementally so interrupted runs can resume.
 
+The same command also runs the Instagram safety net below when it is due.
+
 ## Synchronize Instagram
+
+New Instagram comments normally arrive through the webhook. As a safety net, the
+ten-minute check above also reads Instagram once an hour: it adds new posts and
+fetches comments for posts whose comment count changed, plus every post once a
+day. It only fills the inbox and never sends replies or DMs. If Instagram cannot
+be read, it retries on every run and Wingman shows a warning at the top of each
+page: at once for a rejected access token, otherwise after two failed checks in
+a row.
 
 The default Instagram command discovers all available media, synchronizes their
 top-level conversations, reconstructs reply threads, and detects existing
