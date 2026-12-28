@@ -23,6 +23,7 @@ from wingman.cli import main
 from wingman.db.comment_store import connect_database, sync_comments
 from wingman.db.decisions import list_decisions
 from wingman.db.inbox_repository import CommentRepository
+from wingman.db.video_catalog import Video, store_discovered_videos
 from wingman.lanes import lane_for, noise_reason, pick_today
 from wingman.web import create_app
 from wingman.youtube.sync import Comment as FetchedComment
@@ -370,6 +371,19 @@ class TodayViewTests(LanesTestCase):
 
         client.post("/comments/one/archive")
         self.assertNotIn(b"About one", client.get("/?view=archived&video=video-two").data)
+
+    def test_filter_lists_answered_videos_too_newest_first(self) -> None:
+        self.store(fetched("waiting", video_id="older"))
+        with closing(connect_database(self.path)) as connection:
+            store_discovered_videos(connection, [
+                Video("older", "Older video", "2026-12-20T10:00:00Z", ""),
+                Video("newest", "Answered reel", "2026-12-27T10:00:00+0000", "",
+                      platform="instagram"),
+            ])
+        page = self.client(LANES_ENABLED=False).get("/").data
+        self.assertLess(page.index(b'value="newest"'), page.index(b'value="older"'))
+        self.assertIn("Instagram · 2026-12-27 · 0".encode(), page)
+        self.assertIn("YouTube · 2026-12-20 · 1".encode(), page)
 
     def test_classify_and_generate_only_touch_filtered_videos(self) -> None:
         self.store(

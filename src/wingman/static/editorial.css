@@ -2626,6 +2626,10 @@ input::placeholder {
   background: var(--accent-wash);
 }
 
+.video-filter-empty .video-filter-title {
+  color: var(--muted);
+}
+
 .video-filter-title {
   overflow: hidden;
   text-overflow: ellipsis;

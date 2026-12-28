@@ -316,10 +316,6 @@ class CommentRepository:
     def unarchive(self, comment_id: str) -> bool:
         return self._update(comment_id, "archived_at = NULL", ())
 
-    def video_dates(self) -> dict[str, str]:
-        rows = self.connection.execute("SELECT video_id, published_at FROM videos")
-        return {row["video_id"]: row["published_at"] for row in rows}
-
     def known_points(self, video_id: str, limit: int = 30) -> list[str]:
         """Return the points viewers already made on a video, commonest first."""
         rows = self.connection.execute(

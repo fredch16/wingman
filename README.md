@@ -498,8 +498,9 @@ wingman backtest               # noise rules only, no API calls
 wingman backtest --sample 200  # also scores both classifiers, up to 400 API calls
 ```
 
-Use **Filter by video** to show only some videos. Classify and Generate then act on
-those videos only.
+Use **Filter by video** to show only some videos. It lists every video, newest
+first, with its number of comments in the current view. Classify and Generate then
+act on the selected videos only.
 
 To clear a backlog without teaching the classifier that you disliked it, archive
 it instead of ignoring it. Archived comments stay under **Archived**, where you can

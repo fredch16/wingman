@@ -4,6 +4,7 @@ import os
 import sqlite3
 import hashlib
 import hmac
+from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -259,25 +260,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def video_filter_options(
         comments: list[Comment], selected: set[str]
     ) -> list[dict[str, Any]]:
-        """List the videos in this view, newest first, with how many comments."""
-        dates = repository().video_dates()
-        options: dict[str, dict[str, Any]] = {}
+        """List every video, newest first, with its number of comments in this view."""
+        counts = Counter(comment.video_id for comment in comments)
+        videos = {
+            video.video_id: (video.title, video.platform, video.published_at)
+            for video in list_stored_videos(repository().connection)
+        }
         for comment in comments:
-            option = options.setdefault(
-                comment.video_id,
-                {
-                    "video_id": comment.video_id,
-                    "title": comment.video_title,
-                    "platform": comment.platform_label,
-                    "published_at": dates.get(comment.video_id, ""),
-                    "selected": comment.video_id in selected,
-                    "count": 0,
-                },
+            # A post can be unknown when its details could not be loaded.
+            videos.setdefault(
+                comment.video_id, (comment.video_title, comment.platform, "")
             )
-            option["count"] += 1
-        return sorted(
-            options.values(), key=lambda option: option["published_at"], reverse=True
-        )
+        return [
+            {
+                "video_id": video_id,
+                "title": title,
+                "platform": "YouTube" if platform == "youtube" else platform.title(),
+                "published_at": published_at,
+                "selected": video_id in selected,
+                "count": counts[video_id],
+            }
+            for video_id, (title, platform, published_at) in videos.items()
+        ]
 
     @app.get("/")
     def inbox() -> str:

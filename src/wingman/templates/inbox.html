@@ -74,7 +74,7 @@
             <input type="hidden" name="view" value="{{ view }}">
             <div class="video-filter-options">
               {% for option in video_options %}
-                <label>
+                <label{% if not option.count %} class="video-filter-empty"{% endif %}>
                   <input type="checkbox" name="video" value="{{ option.video_id }}" {{ "checked" if option.selected }}>
                   <span class="video-filter-title" title="{{ option.title }}">{{ option.title }}</span>
                   <span class="video-filter-meta">{{ option.platform }} · {{ option.published_at[:10] }} · {{ option.count }}</span>
