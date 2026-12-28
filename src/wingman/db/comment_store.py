@@ -129,6 +129,16 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def stored_comment_ids(connection: sqlite3.Connection, video_id: str) -> frozenset[str]:
+    create_comments_table(connection)
+    return frozenset(
+        row[0]
+        for row in connection.execute(
+            "SELECT comment_id FROM comments WHERE video_id = ?", (video_id,)
+        )
+    )
+
+
 def sync_comments(
     connection: sqlite3.Connection,
     comments: list[Any],

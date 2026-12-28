@@ -69,6 +69,18 @@ def fetch_video_comment_counts(
     return counts, requests
 
 
+def save_count_checkpoint(
+    connection: sqlite3.Connection, video_id: str, count: int | None, checked_at: str
+) -> None:
+    """Remember the count after a partial read; the daily full scan stays due."""
+    with connection:
+        connection.execute(
+            """UPDATE youtube_comment_watch SET comment_count = ?, count_checked_at = ?
+               WHERE video_id = ?""",
+            (count, checked_at, video_id),
+        )
+
+
 def save_full_scan_checkpoint(
     connection: sqlite3.Connection, video_id: str, count: int | None, checked_at: str
 ) -> None:
@@ -93,7 +105,7 @@ def watch_comments(
     reconcile_after: timedelta = timedelta(days=1),
     refresh: bool = False,
 ) -> WatchSummary:
-    """Scan only changed videos; force a full reconciliation periodically."""
+    """Read new comments on changed videos; read everything once per interval."""
     create_watch_table(connection)
     video_ids = enabled_youtube_video_ids(connection)
     if not video_ids:
@@ -134,7 +146,10 @@ def watch_comments(
             "count changed"
         )
         print(f"{video_id}: {reason}; fetching comments...")
-        result = sync_videos(youtube, [video_id], connection, refresh=True)[0]
+        result = sync_videos(
+            youtube, [video_id], connection, refresh=True,
+            new_only=not (refresh or overdue),
+        )[0]
         if result.error:
             if "Comments are disabled" in result.error:
                 print(f"{video_id}: comments disabled; checking again at reconciliation.")
@@ -162,7 +177,11 @@ def watch_comments(
                 f"{video_id}: {auto.matched} rule match(es), {auto.sent} auto-replies sent, "
                 f"{auto.skipped} skipped, {auto.failed} failed."
             )
-        save_full_scan_checkpoint(connection, video_id, count, current_time.isoformat())
+        save_checkpoint = (
+            save_full_scan_checkpoint if result.fetch_result.reached_end
+            else save_count_checkpoint
+        )
+        save_checkpoint(connection, video_id, count, current_time.isoformat())
     return WatchSummary(
         len(video_ids), scanned, skipped, failed, new_comments, requests,
         auto_sent, auto_failed,

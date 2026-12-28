@@ -407,8 +407,10 @@ python3 -m wingman.youtube.watch
 ```
 
 This checks the comment counts of enabled **YouTube** videos in batches of up
-to 50 and fetches a video's comments when its count changes. All videos still
-get a 24-hour safety scan. The first run scans each enabled YouTube video to establish a baseline.
+to 50. When a video's count changes, it reads that video's comments newest first
+and stops after a page that holds nothing new, so a viral video costs one or two
+requests per check. Every video is still read in full once every 24 hours, which
+also updates edits, likes, and reply counts on older comments. The first run scans each enabled YouTube video to establish a baseline.
 Use `--refresh` for an immediate full scan, or `--reconcile-hours N` to adjust
 the safety interval. The command is one-shot. On the Pi, the optional
 `deploy/wingman-youtube-watch.timer` runs it roughly every ten minutes. Install

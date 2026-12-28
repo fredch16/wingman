@@ -17,7 +17,12 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from wingman.db.comment_store import SyncSummary, connect_database, sync_comments
+from wingman.db.comment_store import (
+    SyncSummary,
+    connect_database,
+    stored_comment_ids,
+    sync_comments,
+)
 from wingman.youtube.detection import (
     ReplyCheckSummary,
     backlog_checked_recently,
@@ -61,6 +66,8 @@ class Comment:
 class FetchResult:
     comments: list[Comment]
     pages_fetched: int
+    # False when older comments were left out because they are already stored.
+    reached_end: bool = True
 
 
 @dataclass(frozen=True)
@@ -197,8 +204,14 @@ def comment_from_thread(thread: dict[str, Any]) -> Comment:
     )
 
 
-def fetch_all_comments_for_video(youtube: Any, video_id: str) -> FetchResult:
-    """Fetch and deduplicate every available top-level comment."""
+def fetch_all_comments_for_video(
+    youtube: Any, video_id: str, known_ids: frozenset[str] = frozenset()
+) -> FetchResult:
+    """Fetch and deduplicate top-level comments, newest first.
+
+    With known_ids, stop after the first page that holds nothing new. A single
+    known comment is not enough: YouTube lists the pinned comment first.
+    """
     comments_by_id: dict[str, Comment] = {}
     seen_page_tokens: set[str] = set()
     page_token: str | None = None
@@ -220,6 +233,12 @@ def fetch_all_comments_for_video(youtube: Any, video_id: str) -> FetchResult:
         next_page_token = response.get("nextPageToken")
         if not next_page_token:
             return FetchResult(list(comments_by_id.values()), page_number)
+        if items and all(
+            thread["snippet"]["topLevelComment"]["id"] in known_ids for thread in items
+        ):
+            return FetchResult(
+                list(comments_by_id.values()), page_number, reached_end=False
+            )
         if next_page_token in seen_page_tokens:
             raise PaginationError(
                 f"Repeated nextPageToken detected after page {page_number}; "
@@ -253,8 +272,12 @@ def sync_videos(
     video_ids: list[str],
     connection: sqlite3.Connection,
     refresh: bool = False,
+    new_only: bool = False,
 ) -> list[VideoSyncResult]:
-    """Fetch and persist each configured video without aborting later videos."""
+    """Fetch and persist each configured video without aborting later videos.
+
+    new_only stops reading a video at the comments that are already stored.
+    """
     results = []
     for video_id in video_ids:
         print(f"Video: {video_id}")
@@ -267,7 +290,10 @@ def sync_videos(
             )
             continue
         try:
-            fetch_result = fetch_all_comments_for_video(youtube, video_id)
+            known_ids = (
+                stored_comment_ids(connection, video_id) if new_only else frozenset()
+            )
+            fetch_result = fetch_all_comments_for_video(youtube, video_id, known_ids)
             sync_summary = sync_comments(connection, fetch_result.comments)
             mark_comments_checked(connection, video_id)
             results.append(

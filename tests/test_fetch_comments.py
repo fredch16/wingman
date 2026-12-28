@@ -113,6 +113,22 @@ class PaginationTests(unittest.TestCase):
             [comment.comment_id for comment in result.comments], ["one", "two"]
         )
 
+    def test_known_comments_stop_paging_only_after_a_page_without_news(self) -> None:
+        youtube = youtube_client(
+            {"items": [thread("pinned"), thread("new")], "nextPageToken": "page-2"},
+            {"items": [thread("known-1"), thread("known-2")], "nextPageToken": "page-3"},
+            {"items": [thread("known-3")]},
+        )
+        known = frozenset({"pinned", "known-1", "known-2", "known-3"})
+
+        result = fetch_all_comments_for_video(youtube, "abcdefghijk", known)
+
+        self.assertEqual((result.pages_fetched, result.reached_end), (2, False))
+        self.assertEqual(
+            [comment.comment_id for comment in result.comments],
+            ["pinned", "new", "known-1", "known-2"],
+        )
+
     def test_empty_result(self) -> None:
         result = fetch_all_comments_for_video(
             youtube_client({"items": []}), "abcdefghijk"

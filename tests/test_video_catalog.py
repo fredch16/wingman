@@ -226,7 +226,7 @@ class VideoCatalogTests(unittest.TestCase):
             Mock(), enabled_video_ids(self.connection), self.connection
         )
 
-        fetch.assert_called_once_with(ANY, "abcdefghijk")
+        fetch.assert_called_once_with(ANY, "abcdefghijk", frozenset())
         self.assertEqual([result.video_id for result in results], ["abcdefghijk"])
 
     @patch("wingman.youtube.sync.fetch_all_comments_for_video")

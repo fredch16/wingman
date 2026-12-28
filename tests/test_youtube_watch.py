@@ -54,6 +54,22 @@ class YouTubeWatchTests(unittest.TestCase):
         self.assertEqual((changed.videos_scanned, overdue.videos_scanned), (1, 1))
         self.assertEqual(sync.call_count, 3)
 
+    def test_partial_reads_never_postpone_the_daily_full_scan(self) -> None:
+        full = VideoSyncResult("youtube-one", FetchResult([], 9), SyncSummary(0, 0, 0, 0))
+        partial = VideoSyncResult(
+            "youtube-one", FetchResult([], 1, reached_end=False), SyncSummary(0, 0, 0, 0)
+        )
+        with patch(
+            "wingman.youtube.watch.sync_videos", side_effect=[[full], [partial], [partial], [full]]
+        ) as sync:
+            for hours, count in ((0, 12), (12, 13), (23, 14), (23.5, 14), (24, 15)):
+                self.youtube.videos.return_value.list.return_value.execute.return_value = {
+                    "items": [{"id": "youtube-one", "statistics": {"commentCount": str(count)}}]
+                }
+                watch_comments(self.youtube, self.connection, now=self.now + timedelta(hours=hours))
+            new_only = [call.kwargs["new_only"] for call in sync.call_args_list]
+        self.assertEqual(new_only, [False, True, True, False])
+
     def test_failed_scan_does_not_advance_checkpoint(self) -> None:
         failed = VideoSyncResult("youtube-one", error="Page 2 failed")
         with patch("wingman.youtube.watch.sync_videos", return_value=[failed]) as sync:
