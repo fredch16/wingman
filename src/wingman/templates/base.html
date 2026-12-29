@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-app-root="{{ request.script_root }}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,19 +27,54 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Instrument+Sans:wdth,wght@75..100,400..700&amp;display=swap"
           rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v='20261015-1') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261228-2') }}">
-    <script src="{{ url_for('static', filename='app.js', v='20261223-1') }}" defer></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='editorial.css', v='20261229-1') }}">
+    <script src="{{ url_for('static', filename='app.js', v='20261229-1') }}" defer></script>
     <script src="{{ url_for('static', filename='emoji-data.js', v='20261223-1') }}" defer></script>
     <script src="{{ url_for('static', filename='emoji.js', v='20261223-1') }}" defer></script>
   </head>
   <body>
     <div class="app-shell">
       <aside class="sidebar">
+        {%- if channels %}
+        {%- set current_channel = channels | selectattr("current") | first %}
+        <details class="channel-switcher">
+          <summary aria-label="Switch channel. Current channel: {{ current_channel.name }}">
+            {% with channel = current_channel %}{% include "_channel_avatar.html" %}{% endwith %}
+            <span class="channel-copy">
+              <small>Wingman</small>
+              <strong>{{ current_channel.name }}</strong>
+            </span>
+            {%- if channels | rejectattr("current") | selectattr("needs_attention") | list %}
+            <span class="channel-alert" title="Another channel needs attention"></span>
+            {%- endif %}
+            <svg class="channel-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4-4 4 4M8 14l4 4 4-4"/></svg>
+          </summary>
+          <nav class="channel-menu" aria-label="Channels">
+            {%- for channel in channels %}
+            <a href="{{ channel.url }}"{% if channel.current %} aria-current="true"{% endif %}>
+              {% include "_channel_avatar.html" %}
+              <span class="channel-copy">
+                <strong>{{ channel.name }}</strong>
+                <small>
+                  {%- if channel.needs_attention %}Instagram needs attention
+                  {%- elif channel.waiting %}{{ channel.waiting }} waiting
+                  {%- else %}All caught up{% endif -%}
+                </small>
+              </span>
+              {%- if channel.current %}
+              <svg class="channel-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+              {%- endif %}
+            </a>
+            {%- endfor %}
+          </nav>
+        </details>
+        {%- else %}
         <a class="brand" href="{{ url_for('inbox') }}" aria-label="Wingman home">
           <span class="brand-copy">
             <strong>Wingman</strong>
           </span>
         </a>
+        {%- endif %}
         <nav class="primary-nav" aria-label="Primary navigation">
           <a class="{{ 'active' if request.endpoint == 'inbox' and request.args.get('view', 'inbox') not in ('ignored', 'archived') }}"
              href="{{ url_for('inbox') }}">
@@ -97,12 +132,16 @@
             <form class="background-job-form" method="post" action="{{ url_for('run_sync_job', platform='all') }}">
               <button type="submit">All</button>
             </form>
+            {%- if youtube_connected %}
             <form class="background-job-form" method="post" action="{{ url_for('run_sync_job', platform='youtube') }}">
               <button type="submit">YT</button>
             </form>
+            {%- endif %}
+            {%- if instagram_connected %}
             <form class="background-job-form" method="post" action="{{ url_for('run_sync_job', platform='instagram') }}">
               <button type="submit">IG</button>
             </form>
+            {%- endif %}
           </div>
         </section>
         <section id="job-progress" class="job-progress" aria-live="polite" hidden>

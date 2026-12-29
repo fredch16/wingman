@@ -6,8 +6,10 @@
   const cards = [...document.querySelectorAll(".conversation-card")];
   const conversationCount = document.querySelector("#conversation-count");
   const jobProgress = document.querySelector("#job-progress");
-  const jobStorageKey = "wingman-active-job";
-  const generationJobStorageKey = "wingman-active-generation-job";
+  // Every channel but the main one is served below its own address.
+  const appRoot = root.dataset.appRoot || "";
+  const jobStorageKey = `wingman-active-job${appRoot}`;
+  const generationJobStorageKey = `wingman-active-generation-job${appRoot}`;
   const themeStorageKey = "wingman-theme";
   const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
   const themeOptions = [...document.querySelectorAll("[data-theme-option]")];
@@ -136,7 +138,7 @@
 
   async function pollJob(jobId) {
     try {
-      const response = await fetch(`/jobs/${encodeURIComponent(jobId)}`);
+      const response = await fetch(`${appRoot}/jobs/${encodeURIComponent(jobId)}`);
       if (!response.ok) throw new Error(`Progress unavailable (${response.status})`);
       const job = await response.json();
       renderJob(job);
@@ -209,6 +211,19 @@
     });
   });
 
+  const channelSwitcher = document.querySelector(".channel-switcher");
+  if (channelSwitcher) {
+    document.addEventListener("click", (event) => {
+      if (!channelSwitcher.contains(event.target)) channelSwitcher.open = false;
+    });
+    channelSwitcher.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !channelSwitcher.open) return;
+      event.stopPropagation();
+      channelSwitcher.open = false;
+      channelSwitcher.querySelector("summary").focus();
+    });
+  }
+
   const activeJobId = sessionStorage.getItem(jobStorageKey);
   if (activeJobId) {
     setJobButtonsDisabled(true);
@@ -222,7 +237,7 @@
 
     const cancellations = [];
     if (operations.length) {
-      cancellations.push(fetch("/generations/cancel", {
+      cancellations.push(fetch(`${appRoot}/generations/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -232,7 +247,7 @@
     }
     if (generationJobId) {
       cancellations.push(fetch(
-        `/jobs/${encodeURIComponent(generationJobId)}/cancel`,
+        `${appRoot}/jobs/${encodeURIComponent(generationJobId)}/cancel`,
         { method: "POST" },
       ));
     }
@@ -432,7 +447,7 @@
     try {
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 850));
-        const response = await fetch(`/comments/${encodeURIComponent(commentId)}/reply-status`);
+        const response = await fetch(`${appRoot}/comments/${encodeURIComponent(commentId)}/reply-status`);
         if (!response.ok) throw new Error(`Reply status unavailable (${response.status})`);
         const result = await response.json();
         if (result.status === "sent") {
@@ -443,7 +458,7 @@
           showWorkflowToast(
             `Reply failed: ${result.error || "please check the comment before retrying"}. Check the platform before retrying.`,
             "error",
-            `/comments/${encodeURIComponent(commentId)}/reply-failure/acknowledge`,
+            `${appRoot}/comments/${encodeURIComponent(commentId)}/reply-failure/acknowledge`,
           );
           return;
         }

@@ -15,7 +15,15 @@ from dotenv import load_dotenv
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for
 from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
+from wingman.channels import (
+    CHANNELS_DIR,
+    Channel,
+    extra_channels,
+    load_channel,
+    main_channel,
+)
 from wingman.playground import PLAYGROUND_COMMENTS, get_playground_comment
 from wingman.ai.classification_prompt import PREVIOUS_CLASSIFICATION_PROMPT
 from wingman.ai.classification_service import ClassificationService, CommentClassification
@@ -57,7 +65,7 @@ from wingman.instagram.client import (
 )
 from wingman.instagram.catchup import instagram_warning
 from wingman.instagram.sync import main as sync_instagram
-from wingman.instagram.sync import account_id_from_env, comment_from_api, video_from_media
+from wingman.instagram.sync import account_for, client_for, comment_from_api, video_from_media
 from wingman.instagram.automation import run_automation, handle_opt_in, deliver_comment
 from wingman.jobs import (
     CancellationCheck,
@@ -66,23 +74,83 @@ from wingman.jobs import (
     ProgressCallback,
 )
 from wingman.reply_queue import ReplyQueue
+from wingman.youtube.detection import (
+    CHANNEL_AVATAR_SETTING,
+    CHANNEL_TITLE_SETTING,
+    get_setting,
+)
 from wingman.youtube.sync import main as sync_youtube
 
 BULK_REPLY_PRIORITY_THRESHOLD = 0.2
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
+    """Serve the main channel at / and every other one at /channels/<slug>/.
+
+    Each channel is a separate app with its own database, reply queue and
+    credentials, so an address from one can never act on another.
+    """
     load_dotenv(dotenv_path=".env")
+    config = dict(test_config or {})
+    app = create_channel_app(main_channel(), config)
+    # Tests must not pick up the channels of whoever runs them.
+    directory = config.get("CHANNELS_DIR", None if config.get("TESTING") else CHANNELS_DIR)
+    others = {
+        channel.slug: create_channel_app(
+            channel,
+            {
+                **config,
+                "DATABASE": channel.database_path,
+                "CREATOR_PROFILE": channel.creator_profile,
+            },
+        )
+        for channel in (extra_channels(directory) if directory else [])
+    }
+    channel_apps = [app, *others.values()]
+    for channel_app in channel_apps:
+        channel_app.extensions["channel_apps"] = channel_apps
+    if others:
+        app.wsgi_app = DispatcherMiddleware(
+            app.wsgi_app,
+            {
+                other.extensions["channel"].url_prefix: other
+                for other in others.values()
+            },
+        )
+    return app
+
+
+def channel_menu_entry(app: Flask, current: Flask) -> dict[str, Any]:
+    """Describe one channel for the switcher, read from its own database."""
+    channel: Channel = app.extensions["channel"]
+    with closing(connect_database(app.config["DATABASE"])) as connection:
+        name = (
+            channel.name
+            or get_setting(connection, CHANNEL_TITLE_SETTING)
+            or channel.slug.replace("-", " ").title()
+        )
+        avatar_url = get_setting(connection, CHANNEL_AVATAR_SETTING) or ""
+        return {
+            "name": name,
+            "initial": name[0].upper(),
+            "avatar_url": avatar_url if avatar_url.startswith("https://") else "",
+            "url": f"{channel.url_prefix}/",
+            "waiting": len(CommentRepository(connection).list_active_inbox_comments()),
+            "needs_attention": instagram_warning(connection) is not None,
+            "current": app is current,
+        }
+
+
+def create_channel_app(channel: Channel, config: dict[str, Any]) -> Flask:
     app = Flask(__name__)
+    app.extensions["channel"] = channel
     app.config.from_mapping(
-        DATABASE=os.getenv("DATABASE_PATH", "comments.db").strip() or "comments.db",
+        DATABASE=channel.database_path,
         OPENAI_MODEL=os.getenv("OPENAI_MODEL", "").strip() or "gpt-6.2-sol",
         OPENAI_CLASSIFICATION_MODEL=(
             os.getenv("OPENAI_CLASSIFICATION_MODEL", "").strip() or "gpt-6-luna"
         ),
-        CREATOR_PROFILE=(
-            os.getenv("CREATOR_CONTEXT_FILE", "").strip() or "creator.md"
-        ),
+        CREATOR_PROFILE=channel.creator_profile,
         CLASSIFICATION_DRY_RUN=(
             os.getenv("WINGMAN_CLASSIFICATION_DRY_RUN", "false").strip().lower()
             not in {"0", "false", "no", "off"}
@@ -92,8 +160,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             in {"1", "true", "yes", "on"}
         ),
     )
-    if test_config:
-        app.config.update(test_config)
+    app.config.update(config)
+
+    def credentials() -> Channel:
+        """Read the channel again, so a replaced token works without a restart."""
+        return load_channel(channel.slug, app.config.get("CHANNELS_DIR", CHANNELS_DIR))
+
+    def youtube_client() -> Any:
+        if app.config.get("YOUTUBE_CLIENT") is not None:
+            return app.config["YOUTUBE_CLIENT"]
+        return get_authenticated_youtube_client(credentials())
 
     def repository() -> CommentRepository:
         if "database" not in g:
@@ -144,12 +220,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return instagram_reply_service()(
                 instagram_client(), comment_id, reply_text
             )
-        youtube = (
-            app.config["YOUTUBE_CLIENT"]
-            if app.config.get("YOUTUBE_CLIENT") is not None
-            else get_authenticated_youtube_client()
-        )
-        return youtube_reply_service()(youtube, comment_id, reply_text)
+        return youtube_reply_service()(youtube_client(), comment_id, reply_text)
 
     app.extensions["reply_queue"] = ReplyQueue(
         app.config["DATABASE"], send_queued_reply
@@ -189,10 +260,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         configured_client = app.config.get("INSTAGRAM_CLIENT")
         if configured_client is not None:
             return configured_client
-        return InstagramClient(
-            os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),
-            os.getenv("INSTAGRAM_GRAPH_API_VERSION", "v25.0"),
-        )
+        return client_for(credentials())
 
     def instagram_reply_service():
         configured_service = app.config.get("INSTAGRAM_REPLY_SERVICE")
@@ -212,6 +280,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 if configured_service is not None
                 else ReplyGenerationService(
                     model=app.config["OPENAI_MODEL"],
+                    creator_profile_path=app.config["CREATOR_PROFILE"],
                     load_decisions=past_decisions,
                 )
             )
@@ -243,6 +312,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return {
             "instagram_warning": warning,
             "instagram_failing_since": f"{since.day} {since:%b, %H:%M}" if since else "",
+        }
+
+    @app.context_processor
+    def channel_switcher() -> dict[str, Any]:
+        channel_apps = app.extensions["channel_apps"]
+        if len(channel_apps) < 2:
+            return {"channels": []}
+        return {"channels": [channel_menu_entry(item, app) for item in channel_apps]}
+
+    @app.context_processor
+    def connected_platforms() -> dict[str, bool]:
+        current = credentials()
+        return {
+            "youtube_connected": current.is_main or current.has_youtube,
+            "instagram_connected": current.is_main or current.has_instagram,
         }
 
     def replied_today() -> dict[str, int]:
@@ -462,7 +546,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 app.config.get("INSTAGRAM_SYNC_COMMAND", sync_instagram),
             ),
         }
-        selected = list(commands) if platform == "all" else [platform]
+        current = credentials()
+        if platform == "all" and not current.is_main:
+            selected = [
+                name
+                for name, connected in (
+                    ("youtube", current.has_youtube),
+                    ("instagram", current.has_instagram),
+                )
+                if connected
+            ]
+        else:
+            selected = list(commands) if platform == "all" else [platform]
+        arguments = ["--refresh"]
+        if not channel.is_main:
+            arguments += ["--channel", channel.slug]
         if any(name not in commands for name in selected):
             abort(404)
 
@@ -474,7 +572,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 check_cancelled()
                 label, command = commands[name]
                 update(index - 1, len(selected), label)
-                status = command(["--refresh"])
+                status = command(arguments)
                 if status:
                     raise RuntimeError(f"{label} failed with status {status}")
                 update(index, len(selected), f"{label} complete")
@@ -1071,7 +1169,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             abort(400)
         try:
             client = instagram_client()
-            account_id, _ = account_id_from_env(client)
+            account_id, _ = account_for(client, credentials())
             result = run_automation(automation_repository(), client, account_id, automation)
             app.extensions["automation_message"] = (
                 f"Matched {result.eligible}; sent {result.sent}; "
@@ -1108,108 +1206,125 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
             abort(403)
         data = request.get_json(silent=True) or {}
-        client = instagram_client()
-        account_id, creator_username = account_id_from_env(client)
+        # Meta sends every account's events to this one address.
+        accounts = {
+            other.extensions["channel"].instagram_account_id: other
+            for other in app.extensions["channel_apps"]
+            if other is not app and other.extensions["channel"].has_instagram
+        }
         for entry in data.get("entry", []):
-            app.logger.warning(
-                "Instagram webhook entry: %d comment changes, %d messaging events",
-                len(entry.get("changes", [])), len(entry.get("messaging", [])),
-            )
-            for change in entry.get("changes", []):
-                if change.get("field") != "comments":
-                    continue
-                value = change.get("value") or {}
-                comment_id = str(value.get("id", ""))
-                media_id = str((value.get("media") or {}).get("id", ""))
-                if not comment_id or not media_id or value.get("parent_id"):
-                    continue
-                try:
-                    full = client.get(
-                        comment_id,
-                        fields="id,text,timestamp,parent_id,from,username,like_count",
-                    )
-                except InstagramAPIError:
-                    app.logger.exception("Could not load Instagram comment %s", comment_id)
-                    return jsonify({"ok": False, "error": "Comment fetch failed"}), 503
-                if full.get("parent_id"):
-                    continue
-                author = full.get("from") or value.get("from") or {}
-                full["from"] = author
-                full["username"] = full.get("username") or value.get("username")
-                author_id = str(author.get("id") or "") if isinstance(author, dict) else ""
-                author_username = str(
-                    (author.get("username") if isinstance(author, dict) else "")
-                    or full.get("username") or ""
-                )
-                if author_id == account_id or (
-                    creator_username and author_username.casefold().lstrip("@")
-                    == creator_username.casefold().lstrip("@")
-                ):
-                    continue
-                matching_rules = [
-                    rule for rule in automation_repository().list_all()
-                    if rule.video_id == media_id and rule.mode == "instagram_dm"
-                    and rule.is_enabled and automation_repository().match_delivery(
-                        rule, str(full.get("text", ""))
-                    )
-                ]
-                if not repository().connection.execute(
-                    "SELECT 1 FROM videos WHERE video_id = ?", (media_id,)
-                ).fetchone():
-                    try:
-                        media = client.get(
-                            media_id,
-                            fields="id,caption,timestamp,thumbnail_url,media_url,permalink",
-                        )
-                        store_discovered_videos(repository().connection, [video_from_media(media)])
-                    except InstagramAPIError:
-                        app.logger.warning("Could not load Instagram media %s; using its ID as title", media_id)
-                sync_comments(repository().connection, [comment_from_api(full, media_id)])
-                if not matching_rules:
-                    app.logger.info("Instagram comment %s added to inbox", comment_id)
-                    continue
-                existing_delivery = automation_repository().delivery(comment_id)
-                if existing_delivery:
-                    if existing_delivery["status"] in {"awaiting_opt_in", "completed"}:
-                        repository().connection.execute(
-                            "UPDATE comments SET is_ignored = 1 WHERE comment_id = ?",
-                            (comment_id,),
-                        )
-                        repository().connection.commit()
-                    continue
-                comment = {
-                    "comment_id": comment_id,
-                    "text": str(full.get("text", "")),
-                    "published_at": str(full.get("timestamp", "")),
-                    "author_channel_id": author_id,
-                }
-                for rule in matching_rules:
-                    outcome = deliver_comment(
-                        automation_repository(), client, account_id, rule, comment
-                    )
-                    app.logger.warning(
-                        "Instagram automation %s comment %s: %s",
-                        rule.automation_id, comment_id, outcome,
-                    )
-                    if outcome == "sent":
-                        repository().connection.execute(
-                            "UPDATE comments SET is_ignored = 1 WHERE comment_id = ?",
-                            (comment_id,),
-                        )
-                        repository().connection.commit()
-                    if outcome != "skipped":
-                        break
-            for event in entry.get("messaging", []):
-                sender = str(event.get("sender", {}).get("id", ""))
-                message = event.get("message") or {}
-                payload = (message.get("quick_reply") or {}).get("payload")
-                payload = payload or (event.get("postback") or {}).get("payload", "")
-                if sender and payload:
-                    handled = handle_opt_in(
-                        automation_repository(), client, account_id, sender, payload
-                    )
-                    app.logger.warning("Instagram opt-in payload handled: %s", handled)
+            target = accounts.get(str(entry.get("id", "")), app)
+            with target.app_context():
+                failure = target.extensions["receive_instagram_entry"](entry)
+            if failure is not None:
+                return failure
         return jsonify({"ok": True})
+
+    def receive_instagram_entry(entry: dict[str, Any]):
+        """Handle one account's events. Returns a response only on failure."""
+        client = instagram_client()
+        account_id, creator_username = account_for(client, credentials())
+        app.logger.warning(
+            "Instagram webhook entry: %d comment changes, %d messaging events",
+            len(entry.get("changes", [])), len(entry.get("messaging", [])),
+        )
+        for change in entry.get("changes", []):
+            if change.get("field") != "comments":
+                continue
+            value = change.get("value") or {}
+            comment_id = str(value.get("id", ""))
+            media_id = str((value.get("media") or {}).get("id", ""))
+            if not comment_id or not media_id or value.get("parent_id"):
+                continue
+            try:
+                full = client.get(
+                    comment_id,
+                    fields="id,text,timestamp,parent_id,from,username,like_count",
+                )
+            except InstagramAPIError:
+                app.logger.exception("Could not load Instagram comment %s", comment_id)
+                return jsonify({"ok": False, "error": "Comment fetch failed"}), 503
+            if full.get("parent_id"):
+                continue
+            author = full.get("from") or value.get("from") or {}
+            full["from"] = author
+            full["username"] = full.get("username") or value.get("username")
+            author_id = str(author.get("id") or "") if isinstance(author, dict) else ""
+            author_username = str(
+                (author.get("username") if isinstance(author, dict) else "")
+                or full.get("username") or ""
+            )
+            if author_id == account_id or (
+                creator_username and author_username.casefold().lstrip("@")
+                == creator_username.casefold().lstrip("@")
+            ):
+                continue
+            matching_rules = [
+                rule for rule in automation_repository().list_all()
+                if rule.video_id == media_id and rule.mode == "instagram_dm"
+                and rule.is_enabled and automation_repository().match_delivery(
+                    rule, str(full.get("text", ""))
+                )
+            ]
+            if not repository().connection.execute(
+                "SELECT 1 FROM videos WHERE video_id = ?", (media_id,)
+            ).fetchone():
+                try:
+                    media = client.get(
+                        media_id,
+                        fields="id,caption,timestamp,thumbnail_url,media_url,permalink",
+                    )
+                    store_discovered_videos(repository().connection, [video_from_media(media)])
+                except InstagramAPIError:
+                    app.logger.warning("Could not load Instagram media %s; using its ID as title", media_id)
+            sync_comments(repository().connection, [comment_from_api(full, media_id)])
+            if not matching_rules:
+                app.logger.info("Instagram comment %s added to inbox", comment_id)
+                continue
+            existing_delivery = automation_repository().delivery(comment_id)
+            if existing_delivery:
+                if existing_delivery["status"] in {"awaiting_opt_in", "completed"}:
+                    repository().connection.execute(
+                        "UPDATE comments SET is_ignored = 1 WHERE comment_id = ?",
+                        (comment_id,),
+                    )
+                    repository().connection.commit()
+                continue
+            comment = {
+                "comment_id": comment_id,
+                "text": str(full.get("text", "")),
+                "published_at": str(full.get("timestamp", "")),
+                "author_channel_id": author_id,
+            }
+            for rule in matching_rules:
+                outcome = deliver_comment(
+                    automation_repository(), client, account_id, rule, comment
+                )
+                app.logger.warning(
+                    "Instagram automation %s comment %s: %s",
+                    rule.automation_id, comment_id, outcome,
+                )
+                if outcome == "sent":
+                    repository().connection.execute(
+                        "UPDATE comments SET is_ignored = 1 WHERE comment_id = ?",
+                        (comment_id,),
+                    )
+                    repository().connection.commit()
+                if outcome != "skipped":
+                    break
+        for event in entry.get("messaging", []):
+            sender = str(event.get("sender", {}).get("id", ""))
+            message = event.get("message") or {}
+            payload = (message.get("quick_reply") or {}).get("payload")
+            payload = payload or (event.get("postback") or {}).get("payload", "")
+            if sender and payload:
+                handled = handle_opt_in(
+                    automation_repository(), client, account_id, sender, payload
+                )
+                app.logger.warning("Instagram opt-in payload handled: %s", handled)
+        return None
+
+    app.extensions["receive_instagram_entry"] = receive_instagram_entry
 
     @app.post("/automations/<int:automation_id>/delete")
     def delete_automation(automation_id: int):
@@ -1315,13 +1430,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     instagram_client(), comment.comment_id, reply_text
                 )
             else:
-                youtube = (
-                    app.config["YOUTUBE_CLIENT"]
-                    if app.config.get("YOUTUBE_CLIENT") is not None
-                    else get_authenticated_youtube_client()
-                )
                 posted = youtube_reply_service()(
-                    youtube, comment.comment_id, reply_text
+                    youtube_client(), comment.comment_id, reply_text
                 )
         except HttpError as error:
             app.extensions["reply_errors"][comment_id] = api_error_message(error)

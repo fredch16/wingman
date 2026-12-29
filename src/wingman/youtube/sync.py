@@ -17,6 +17,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from wingman.channels import MAIN_SLUG, Channel, load_channel
 from wingman.db.comment_store import (
     SyncSummary,
     connect_database,
@@ -27,8 +28,8 @@ from wingman.youtube.detection import (
     ReplyCheckSummary,
     backlog_checked_recently,
     backfill_reply_status,
-    fetch_authenticated_creator_channel_id,
-    store_creator_channel_id,
+    fetch_creator_channel,
+    store_creator_channel,
 )
 from wingman.db.video_catalog import (
     PlaylistPaginationError,
@@ -125,7 +126,9 @@ def api_error_message(error: HttpError) -> str:
     return f"YouTube API error {error.resp.status} ({reason or 'unknown error'})."
 
 
-def youtube_credentials(client_secrets_file: str, token_file: str) -> Credentials:
+def youtube_credentials(
+    client_secrets_file: str, token_file: str, *, allow_sign_in: bool = True
+) -> Credentials:
     """Load, refresh, or create OAuth credentials for YouTube."""
     client_secrets_path = Path(client_secrets_file)
     token_path = Path(token_file)
@@ -143,6 +146,8 @@ def youtube_credentials(client_secrets_file: str, token_file: str) -> Credential
         credentials.refresh(Request())
 
     if not credentials or not credentials.valid:
+        if not allow_sign_in:
+            raise ValueError(f"YouTube is not connected: no valid sign-in in {token_file}")
         flow = InstalledAppFlow.from_client_secrets_file(client_secrets_path, SCOPES)
         credentials = flow.run_local_server(port=0)
         token_path.write_text(credentials.to_json(), encoding="utf-8")
@@ -150,11 +155,18 @@ def youtube_credentials(client_secrets_file: str, token_file: str) -> Credential
     return credentials
 
 
-def get_authenticated_youtube_client() -> Any:
-    """Build an OAuth-authenticated YouTube client."""
+def get_authenticated_youtube_client(channel: Channel | None = None) -> Any:
+    """Build a YouTube client signed in as one channel, by default the main one."""
     client_secrets_file = required_env("YOUTUBE_CLIENT_SECRETS_FILE")
-    token_file = required_env("YOUTUBE_TOKEN_FILE")
-    credentials = youtube_credentials(client_secrets_file, token_file)
+    if channel is None or channel.is_main:
+        credentials = youtube_credentials(
+            client_secrets_file, required_env("YOUTUBE_TOKEN_FILE")
+        )
+    else:
+        # `wingman channel connect-youtube` signs in; a server must not wait for it.
+        credentials = youtube_credentials(
+            client_secrets_file, channel.youtube_token_file, allow_sign_in=False
+        )
     return build("youtube", "v3", credentials=credentials)
 
 
@@ -409,6 +421,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="ignore one-hour freshness checks and force API refreshes",
     )
+    parser.add_argument(
+        "--channel", default=MAIN_SLUG, help="channel to sync (default: main)"
+    )
     return parser.parse_args(argv)
 
 
@@ -455,8 +470,8 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parse_args(argv)
     try:
-        database_path = os.getenv("DATABASE_PATH", "comments.db").strip() or "comments.db"
-        with connect_database(database_path) as connection:
+        channel = load_channel(args.channel)
+        with connect_database(channel.database_path) as connection:
             if args.list_videos:
                 print_video_list(connection)
                 return 0
@@ -485,9 +500,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
 
-            youtube = get_authenticated_youtube_client()
-            creator_channel_id = fetch_authenticated_creator_channel_id(youtube)
-            store_creator_channel_id(connection, creator_channel_id)
+            youtube = get_authenticated_youtube_client(channel)
+            creator = fetch_creator_channel(youtube)
+            store_creator_channel(connection, creator)
+            creator_channel_id = creator.channel_id
             if args.backfill_replies:
                 reply_summary = backfill_reply_status(
                     youtube,

@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from wingman.db.inbox_repository import CREATOR_HANDLE
-from wingman.youtube.detection import CREATOR_CHANNEL_SETTING
+from wingman.youtube.detection import CREATOR_CHANNEL_SETTING, INSTAGRAM_HANDLE_SETTING
 
 TEMPLATE_REPLY_USES = 3
 
@@ -47,6 +47,8 @@ def list_decisions(connection: sqlite3.Connection) -> list[Decision]:
         FROM comments c LEFT JOIN videos v ON v.video_id = c.video_id
         WHERE (c.is_ignored = 0) = (c.has_creator_reply = 1 OR c.status = 'replied')
           AND LOWER(c.author_display_name) NOT IN (?, ?)
+          AND LOWER(c.author_display_name) != COALESCE(
+              (SELECT value FROM settings WHERE key = ?), '')
           AND COALESCE(c.author_channel_id, '') != COALESCE(
               (SELECT value FROM settings WHERE key = ?), '-')
           AND COALESCE(c.final_reply, '') NOT IN (
@@ -59,6 +61,7 @@ def list_decisions(connection: sqlite3.Connection) -> list[Decision]:
         (
             CREATOR_HANDLE,
             CREATOR_HANDLE.lstrip("@"),
+            INSTAGRAM_HANDLE_SETTING,
             CREATOR_CHANNEL_SETTING,
             TEMPLATE_REPLY_USES,
         ),

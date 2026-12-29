@@ -8,6 +8,9 @@ from typing import Any
 from wingman.db.comment_store import create_comments_table
 
 CREATOR_CHANNEL_SETTING = "authenticated_creator_channel_id"
+CHANNEL_TITLE_SETTING = "channel_title"
+CHANNEL_AVATAR_SETTING = "channel_avatar_url"
+INSTAGRAM_HANDLE_SETTING = "instagram_handle"
 BACKLOG_CHECK_SETTING = "reply_backlog_last_checked_at"
 
 
@@ -115,12 +118,36 @@ def backlog_checked_recently(
     return (now or datetime.now(timezone.utc)) - checked_at < freshness
 
 
-def fetch_authenticated_creator_channel_id(youtube: Any) -> str:
-    response = youtube.channels().list(part="id", mine=True).execute()
+@dataclass(frozen=True)
+class CreatorChannel:
+    channel_id: str
+    title: str
+    avatar_url: str
+
+
+def fetch_creator_channel(youtube: Any) -> CreatorChannel:
+    """Return the channel the current sign-in posts as."""
+    response = youtube.channels().list(part="snippet", mine=True).execute()
     items = response.get("items", [])
     if not items or not items[0].get("id"):
         raise RuntimeError("Could not determine the authenticated channel ID.")
-    return items[0]["id"]
+    snippet = items[0].get("snippet", {})
+    thumbnails = snippet.get("thumbnails", {})
+    return CreatorChannel(
+        channel_id=items[0]["id"],
+        title=snippet.get("title", ""),
+        avatar_url=(thumbnails.get("medium") or thumbnails.get("default") or {}).get(
+            "url", ""
+        ),
+    )
+
+
+def store_creator_channel(
+    connection: sqlite3.Connection, creator: CreatorChannel
+) -> None:
+    store_creator_channel_id(connection, creator.channel_id)
+    store_setting(connection, CHANNEL_TITLE_SETTING, creator.title)
+    store_setting(connection, CHANNEL_AVATAR_SETTING, creator.avatar_url)
 
 
 def comments_pending_reply_check(

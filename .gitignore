@@ -15,3 +15,4 @@ token.json
 # Personal data: lives on the Pi only, never in this public repo
 creator.md
 state/
+channels/

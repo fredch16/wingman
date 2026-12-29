@@ -2,7 +2,6 @@
 
 import argparse
 import logging
-import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -11,6 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from wingman.channels import MAIN_SLUG, load_channel
 from wingman.db.comment_store import connect_database
 from wingman.db.inbox_repository import CommentRepository
 from wingman.db.state_snapshot import (
@@ -24,6 +24,11 @@ from wingman.db.state_snapshot import (
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="wingman")
+    parser.add_argument(
+        "--channel",
+        default=MAIN_SLUG,
+        help="channel for inbox, backtest, archive-backlog and state (default: main)",
+    )
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("inbox", help="list active inbox comments")
     daily = subcommands.add_parser(
@@ -60,6 +65,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     archive.add_argument(
         "--apply", action="store_true", help="archive them (default: only count)"
     )
+    channel = subcommands.add_parser(
+        "channel", help="add another channel and connect its accounts"
+    )
+    channel_actions = channel.add_subparsers(dest="channel_action", required=True)
+    channel_actions.add_parser("list", help="show channels and what is connected")
+    add = channel_actions.add_parser("add", help="create a channel")
+    add.add_argument("name", help="name shown in the channel menu")
+    add.add_argument("--slug", help="folder and address (default: from the name)")
+    youtube = channel_actions.add_parser(
+        "connect-youtube", help="sign in to the channel with Google"
+    )
+    youtube.add_argument("slug")
+    youtube.add_argument(
+        "--port", type=int, default=0, help="local port Google returns to"
+    )
+    youtube.add_argument(
+        "--no-browser", action="store_true", help="only print the sign-in link"
+    )
+    instagram = channel_actions.add_parser(
+        "connect-instagram", help="save the account's access token, read from stdin"
+    )
+    instagram.add_argument("slug")
     state = subcommands.add_parser(
         "state",
         help="save or restore a Git-trackable database snapshot",
@@ -73,7 +100,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         command = state_actions.add_parser(action, help=help_text)
         command.add_argument(
             "--snapshot",
-            default=str(DEFAULT_SNAPSHOT_PATH),
+            default=None,
             help=f"snapshot path (default: {DEFAULT_SNAPSHOT_PATH})",
         )
         if action != "status":
@@ -82,7 +109,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                 default=None,
                 help="database path (default: DATABASE_PATH from .env)",
             )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command == "state" and args.snapshot is None:
+        # Channels must not share a snapshot: restoring one would replace the other.
+        args.snapshot = str(
+            DEFAULT_SNAPSHOT_PATH
+            if args.channel == MAIN_SLUG
+            else DEFAULT_SNAPSHOT_PATH.with_name(f"{args.channel}-state.db.gz")
+        )
+    return args
 
 
 def print_inbox(repository: CommentRepository) -> None:
@@ -111,7 +146,16 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_daily_workflow(refresh=args.refresh)
 
-    database_path = os.getenv("DATABASE_PATH", "comments.db").strip() or "comments.db"
+    if args.command == "channel":
+        from wingman.channel_setup import run_channel_command
+
+        return run_channel_command(args)
+
+    try:
+        database_path = load_channel(args.channel).database_path
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
     if args.command == "backtest":
         return _run_backtest(args.database or database_path, args.sample)
     if args.command == "archive-backlog":

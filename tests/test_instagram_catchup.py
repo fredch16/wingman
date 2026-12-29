@@ -5,6 +5,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from wingman.channels import Channel
 from wingman.db.comment_store import connect_database
 from wingman.instagram.catchup import instagram_warning, run_catch_up
 from wingman.instagram.client import InstagramAPIError
@@ -60,7 +61,9 @@ class InstagramCatchUpTests(unittest.TestCase):
     def run_after(self, **elapsed: int) -> bool:
         self.client.scanned.clear()
         return run_catch_up(
-            self.database, client=self.client, now=self.now + timedelta(**elapsed)
+            Channel("main", "", self.database, "", ""),
+            client=self.client,
+            now=self.now + timedelta(**elapsed),
         )
 
     def warning(self):

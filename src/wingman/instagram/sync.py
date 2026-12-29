@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from dotenv import load_dotenv
 
+from wingman.channels import MAIN_SLUG, Channel, load_channel
 from wingman.db.comment_store import SyncSummary, connect_database, sync_comments
 from wingman.db.video_catalog import (
     Video,
@@ -37,30 +38,27 @@ class Comment:
     platform: str = "instagram"
 
 
-def client_from_env() -> InstagramClient:
-    token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip()
-    if not token:
+def client_for(channel: Channel) -> InstagramClient:
+    if not channel.has_instagram:
         raise ValueError(
-            "Missing required environment variable: INSTAGRAM_ACCESS_TOKEN"
+            f"Instagram is not connected: INSTAGRAM_ACCESS_TOKEN is missing "
+            f"for the {channel.slug} channel"
         )
     return InstagramClient(
-        token,
+        channel.instagram_access_token,
         os.getenv("INSTAGRAM_GRAPH_API_VERSION", "v25.0").strip() or "v25.0",
     )
 
 
-def account_id_from_env(client: InstagramClient) -> tuple[str, str]:
+def account_for(client: InstagramClient, channel: Channel) -> tuple[str, str]:
+    """Return the account's ID, in the form that was configured, and its username."""
     account = client.authenticated_account()
     authenticated_ids = {
         str(value) for value in (account.get("user_id"), account.get("id")) if value
     }
-    configured_id = (
-        os.getenv("INSTAGRAM_ACCOUNT_ID", "").strip()
-        or os.getenv("INSTAGRAM_USER_ID", "").strip()
-    )
     account_id = (
-        configured_id
-        if configured_id in authenticated_ids
+        channel.instagram_account_id
+        if channel.instagram_account_id in authenticated_ids
         else str(account.get("user_id") or account["id"])
     )
     return account_id, str(account.get("username", ""))
@@ -187,19 +185,19 @@ def sync_media_comments(
 
 def sync_instagram(
     client: InstagramClient,
-    database_path: str,
+    channel: Channel,
     *,
     media_ids: set[str] | None = None,
     refresh: bool = False,
     freshness: timedelta = timedelta(hours=1),
     now: datetime | None = None,
 ) -> tuple[int, int]:
-    account_id, creator_username = account_id_from_env(client)
+    account_id, creator_username = account_for(client, channel)
     media = client.media(account_id)
     if media_ids:
         media = [item for item in media if str(item["id"]) in media_ids]
 
-    connection = connect_database(database_path)
+    connection = connect_database(channel.database_path)
     comment_count = 0
     try:
         store_discovered_videos(
@@ -233,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(".env")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", default=None)
+    parser.add_argument(
+        "--channel", default=MAIN_SLUG, help="channel to sync (default: main)"
+    )
     parser.add_argument("--media-id", action="append", default=[])
     parser.add_argument(
         "--refresh",
@@ -251,18 +252,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.freshness_minutes <= 0:
         parser.error("--freshness-minutes must be greater than zero")
-    client = client_from_env()
-    account_id, username = account_id_from_env(client)
+    channel = load_channel(args.channel)
+    if args.database:
+        channel = replace(channel, database_path=args.database)
+    client = client_for(channel)
+    account_id, username = account_for(client, channel)
     media = client.media(account_id)
     if args.list_media:
         print(f"@{username}: {len(media)} media")
         for item in media:
             print(f"{item['id']}  {video_from_media(item).title}")
         return 0
-    database = args.database or os.getenv("DATABASE_PATH", "comments.db")
     count, comments = sync_instagram(
         client,
-        database,
+        channel,
         media_ids=set(args.media_id) or None,
         refresh=args.refresh,
         freshness=timedelta(minutes=args.freshness_minutes),

@@ -128,7 +128,7 @@ class YouTubeWatchTests(unittest.TestCase):
             side_effect=ValueError("no YouTube access"),
         ), patch("wingman.youtube.watch.run_catch_up", return_value=True) as catch_up:
             self.assertEqual(main(["--database", "unused.db"]), 1)
-        catch_up.assert_called_once_with("unused.db")
+        self.assertEqual(catch_up.call_args.args[0].database_path, "unused.db")
 
 
 if __name__ == "__main__":

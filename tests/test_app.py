@@ -244,9 +244,9 @@ class InboxRouteTests(unittest.TestCase):
         response = self.client.get("/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"/static/app.js?v=20261223-1", response.data)
+        self.assertIn(b"/static/app.js?v=20261229-1", response.data)
         self.assertIn(b"/static/styles.css?v=20261015-1", response.data)
-        self.assertIn(b"/static/editorial.css?v=20261228-2", response.data)
+        self.assertIn(b"/static/editorial.css?v=20261229-1", response.data)
         self.assertIn(b"/static/emoji.js?v=20261223-1", response.data)
         self.assertIn(b"Full text for comment-new", response.data)
         self.assertIn(b"Full text for comment-low", response.data)
@@ -985,7 +985,7 @@ class InboxRouteTests(unittest.TestCase):
             'event.key.toLowerCase() === "x" && shortcutModifier',
             script,
         )
-        self.assertIn('fetch("/generations/cancel"', script)
+        self.assertIn('fetch(`${appRoot}/generations/cancel`', script)
         self.assertIn('operation.controller.abort()', script)
         self.assertIn(
             'document.querySelector(".generate-batch-form")',

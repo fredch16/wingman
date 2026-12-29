@@ -5,10 +5,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from wingman.db.comment_store import create_comments_table
-from wingman.youtube.detection import CREATOR_CHANNEL_SETTING, create_settings_table
+from wingman.youtube.detection import (
+    CREATOR_CHANNEL_SETTING,
+    INSTAGRAM_HANDLE_SETTING,
+    create_settings_table,
+)
 from wingman.db.video_catalog import create_videos_table
 
 CREATOR_HANDLE = "@charbonnierlabs"
+# Each channel stores its own handle, since Instagram comments carry no channel ID.
+OWN_HANDLES = (
+    f"(?, COALESCE((SELECT value FROM settings WHERE key = '{INSTAGRAM_HANDLE_SETTING}'), ''))"
+)
 
 
 @dataclass(frozen=True)
@@ -140,7 +148,7 @@ class CommentRepository:
               AND comments.status != 'replied'
               AND comments.has_creator_reply = 0
               AND {classification_filter}
-              AND LOWER(comments.author_display_name) != ?
+              AND LOWER(comments.author_display_name) NOT IN {OWN_HANDLES}
               AND NOT (
                   comments.platform = 'youtube'
                   AND comments.author_channel_id IS NOT NULL
@@ -221,7 +229,7 @@ class CommentRepository:
             FROM comments
             LEFT JOIN videos ON videos.video_id = comments.video_id
             WHERE {filters[filter_name]}
-              AND LOWER(comments.author_display_name) != ?
+              AND LOWER(comments.author_display_name) NOT IN {OWN_HANDLES}
               AND NOT (
                   comments.platform = 'youtube'
                   AND comments.author_channel_id IS NOT NULL

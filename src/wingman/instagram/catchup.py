@@ -6,17 +6,17 @@ unreachable. This check only fills the inbox: it never sends replies or DMs.
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from wingman.channels import Channel
 from wingman.db.comment_store import connect_database
 from wingman.db.video_catalog import store_discovered_videos
 from wingman.instagram.client import InstagramAPIError, InstagramClient
 from wingman.instagram.sync import (
-    account_id_from_env,
-    client_from_env,
+    account_for,
+    client_for,
     sync_media_comments,
     video_from_media,
 )
@@ -116,10 +116,14 @@ def record_failure(connection: sqlite3.Connection, now: datetime, error: str) ->
 
 
 def catch_up_comments(
-    client: InstagramClient, connection: sqlite3.Connection, *, now: datetime
+    client: InstagramClient,
+    channel: Channel,
+    connection: sqlite3.Connection,
+    *,
+    now: datetime,
 ) -> CatchUpSummary:
     """Fetch posts whose comment count moved since they were last read."""
-    account_id, creator_username = account_id_from_env(client)
+    account_id, creator_username = account_for(client, channel)
     media = client.media(account_id)
     store_discovered_videos(connection, [video_from_media(item) for item in media])
     scanned = failed = new_comments = 0
@@ -168,23 +172,23 @@ def catch_up_comments(
 
 
 def run_catch_up(
-    database_path: str,
+    channel: Channel,
     *,
     client: InstagramClient | None = None,
     now: datetime | None = None,
 ) -> bool:
     """Run the check when it is due. Returns False if Instagram could not be read."""
-    if client is None and not os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip():
+    if client is None and not channel.has_instagram:
         return True
     current_time = now or datetime.now(timezone.utc)
-    connection = connect_database(database_path)
+    connection = connect_database(channel.database_path)
     try:
         create_catch_up_tables(connection)
         if not check_is_due(connection, current_time):
             return True
         try:
             summary = catch_up_comments(
-                client or client_from_env(), connection, now=current_time
+                client or client_for(channel), channel, connection, now=current_time
             )
         except (InstagramAPIError, ValueError, KeyError) as error:
             record_failure(connection, current_time, str(error))

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sqlite3
 import sys
-from dataclasses import dataclass
+import traceback
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from google.auth.exceptions import RefreshError, TransportError
 from googleapiclient.errors import HttpError
 
+from wingman.channels import Channel, extra_channels, main_channel
 from wingman.db.comment_store import connect_database
 from wingman.db.video_catalog import create_videos_table
 from wingman.instagram.catchup import run_catch_up
@@ -189,29 +190,39 @@ def watch_comments(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Check YouTube, then let Instagram catch up when its hourly check is due."""
+    """Check every channel's YouTube, and its Instagram when the hourly check is due."""
     load_dotenv(".env")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", default=os.getenv("DATABASE_PATH", "").strip() or "comments.db")
+    parser.add_argument("--database", help="check only the main channel, using this database")
     parser.add_argument("--refresh", action="store_true", help="scan every enabled YouTube video now")
     parser.add_argument("--reconcile-hours", type=int, default=24)
     args = parser.parse_args(argv)
     if args.reconcile_hours < 1:
         parser.error("--reconcile-hours must be at least 1")
-    # One platform failing must not keep the other from being checked.
-    results = [watch_youtube(args)]
-    try:
-        results.append(run_catch_up(args.database))
-    except sqlite3.Error as error:
-        print(f"Instagram catch-up failed: {error}", file=sys.stderr)
-        results.append(False)
+    if args.database:
+        channels = [replace(main_channel(), database_path=args.database)]
+    else:
+        channels = [main_channel(), *extra_channels()]
+    # One platform or channel failing must not keep the others from being checked.
+    results = []
+    for channel in channels:
+        if len(channels) > 1:
+            print(f"Channel {channel.slug}:")
+        if channel.is_main or channel.has_youtube:
+            results.append(watch_youtube(channel, args))
+        try:
+            results.append(run_catch_up(channel))
+        except Exception:
+            print(f"Instagram catch-up failed for {channel.slug}:", file=sys.stderr)
+            traceback.print_exc()
+            results.append(False)
     return 0 if all(results) else 1
 
 
-def watch_youtube(args: argparse.Namespace) -> bool:
+def watch_youtube(channel: Channel, args: argparse.Namespace) -> bool:
     try:
-        youtube = get_authenticated_youtube_client()
-        connection = connect_database(args.database)
+        youtube = get_authenticated_youtube_client(channel)
+        connection = connect_database(channel.database_path)
         try:
             summary = watch_comments(
                 youtube, connection,
@@ -222,7 +233,11 @@ def watch_youtube(args: argparse.Namespace) -> bool:
             connection.close()
     except (HttpError, RefreshError, TransportError, sqlite3.Error, ValueError) as error:
         message = api_error_message(error) if isinstance(error, HttpError) else str(error)
-        print(f"YouTube watch failed: {message}", file=sys.stderr)
+        print(f"YouTube watch failed for {channel.slug}: {message}", file=sys.stderr)
+        return False
+    except Exception:
+        print(f"YouTube watch failed for {channel.slug}:", file=sys.stderr)
+        traceback.print_exc()
         return False
     print(
         f"Done: {summary.videos_checked} checked, {summary.videos_scanned} scanned, "

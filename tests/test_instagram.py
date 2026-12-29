@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from wingman.channels import Channel
 from wingman.db.comment_store import connect_database
 from wingman.db.inbox_repository import CommentRepository
 from wingman.instagram.client import PostedReply
@@ -84,6 +85,7 @@ class InstagramIntegrationTests(unittest.TestCase):
         self.database_path = str(
             Path(self.temporary_directory.name) / "instagram.db"
         )
+        self.channel = Channel("main", "", self.database_path, "", "")
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -104,7 +106,7 @@ class InstagramIntegrationTests(unittest.TestCase):
 
     def test_syncs_media_and_keeps_only_unanswered_viewer_threads_active(self) -> None:
         media_count, comment_count = sync_instagram(
-            FakeInstagramClient(), self.database_path
+            FakeInstagramClient(), self.channel
         )
 
         self.assertEqual((media_count, comment_count), (1, 3))
@@ -130,11 +132,11 @@ class InstagramIntegrationTests(unittest.TestCase):
     def test_recent_media_is_cached_until_refresh_is_requested(self) -> None:
         client = FakeInstagramClient()
 
-        first = sync_instagram(client, self.database_path)
-        cached = sync_instagram(client, self.database_path)
+        first = sync_instagram(client, self.channel)
+        cached = sync_instagram(client, self.channel)
         refreshed = sync_instagram(
             client,
-            self.database_path,
+            self.channel,
             refresh=True,
         )
 
@@ -144,7 +146,7 @@ class InstagramIntegrationTests(unittest.TestCase):
         self.assertEqual(client.comment_requests, 2)
 
     def test_posts_selected_instagram_reply_through_platform_service(self) -> None:
-        sync_instagram(FakeInstagramClient(), self.database_path)
+        sync_instagram(FakeInstagramClient(), self.channel)
         calls: list[tuple[object, str, str]] = []
         configured_client = object()
 

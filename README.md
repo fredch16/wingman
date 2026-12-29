@@ -305,6 +305,47 @@ wingman inbox
 
 The repository-local `./wingman inbox` launcher also works before installation.
 
+## Several channels
+
+Wingman can look after more than one channel. Once a second one exists, the top
+left of the sidebar becomes a switcher showing each channel and how many
+comments are waiting. The main channel stays at `/` and keeps using `.env`; the
+others live at `/channels/<slug>/`.
+
+Every extra channel has a folder, `channels/<slug>/` (gitignored), with its own
+`comments.db`, `token.json`, `creator.md` and `channel.env`. Accounts are never
+shared between channels. The OpenAI key, the models, the Google OAuth client and
+the Meta app are.
+
+```bash
+wingman channel add "Second Channel"
+wingman channel connect-youtube second-channel
+wingman channel connect-instagram second-channel < token.txt
+wingman channel list
+```
+
+Then restart Wingman. `add` copies the main `creator.md` as a starting point.
+Connecting refuses an account that another channel already uses.
+
+On a server without a browser, forward a port so Google can return to it, then
+open the printed link on your own computer:
+
+```bash
+ssh -t -L 8765:localhost:8765 <server> \
+  "cd <app folder> && .venv/bin/wingman channel connect-youtube second-channel --port 8765 --no-browser"
+```
+
+In the account chooser, pick the channel itself, not only the Google account.
+
+For Instagram, add the account to the same Meta app and generate its token
+there. Webhook events for all accounts arrive at the same address, and Wingman
+hands each one to the channel it belongs to.
+
+The scheduled check covers every channel. For one channel from the command line,
+use `wingman-sync --channel <slug>`, `wingman-instagram --channel <slug>` or
+`wingman --channel <slug> inbox`. `wingman daily` syncs only the main channel.
+All channels share one YouTube API quota.
+
 ## Quick synchronization
 
 Run synchronization commands from the repository root with `.venv` activated:
