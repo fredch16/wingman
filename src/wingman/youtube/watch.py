@@ -6,6 +6,7 @@ import argparse
 import sqlite3
 import sys
 import traceback
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -19,7 +20,13 @@ from wingman.db.comment_store import connect_database
 from wingman.db.video_catalog import create_videos_table
 from wingman.instagram.catchup import run_catch_up
 from wingman.youtube.automation import run_youtube_auto_replies
-from wingman.youtube.sync import api_error_message, get_authenticated_youtube_client, sync_videos
+from wingman.youtube.detection import record_youtube_sign_in
+from wingman.youtube.sync import (
+    NotSignedInError,
+    api_error_message,
+    get_authenticated_youtube_client,
+    sync_videos,
+)
 
 
 @dataclass(frozen=True)
@@ -229,10 +236,17 @@ def watch_youtube(channel: Channel, args: argparse.Namespace) -> bool:
                 reconcile_after=timedelta(hours=args.reconcile_hours),
                 refresh=args.refresh,
             )
+            record_youtube_sign_in(connection, works=True)
         finally:
             connection.close()
     except (HttpError, RefreshError, TransportError, sqlite3.Error, ValueError) as error:
         message = api_error_message(error) if isinstance(error, HttpError) else str(error)
+        # A retryable refusal is Google having trouble, not a dead sign-in.
+        if isinstance(error, NotSignedInError) or (
+            isinstance(error, RefreshError) and not error.retryable
+        ):
+            with closing(connect_database(channel.database_path)) as connection:
+                record_youtube_sign_in(connection, works=False)
         print(f"YouTube watch failed for {channel.slug}: {message}", file=sys.stderr)
         return False
     except Exception:

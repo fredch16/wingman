@@ -10,6 +10,7 @@ from wingman.db.comment_store import create_comments_table
 CREATOR_CHANNEL_SETTING = "authenticated_creator_channel_id"
 CHANNEL_TITLE_SETTING = "channel_title"
 CHANNEL_AVATAR_SETTING = "channel_avatar_url"
+SIGNED_OUT_SETTING = "youtube_signed_out_since"
 INSTAGRAM_HANDLE_SETTING = "instagram_handle"
 BACKLOG_CHECK_SETTING = "reply_backlog_last_checked_at"
 
@@ -104,6 +105,19 @@ def store_setting(
             """,
             (key, value, utc_now()),
         )
+
+
+def youtube_signed_out_since(connection: sqlite3.Connection) -> str | None:
+    """Return when Google first refused the sign-in, or None while it works."""
+    return get_setting(connection, SIGNED_OUT_SETTING) or None
+
+
+def record_youtube_sign_in(connection: sqlite3.Connection, *, works: bool) -> None:
+    since = youtube_signed_out_since(connection)
+    if works and since:
+        store_setting(connection, SIGNED_OUT_SETTING, "")
+    elif not works and not since:
+        store_setting(connection, SIGNED_OUT_SETTING, utc_now())
 
 
 def backlog_checked_recently(

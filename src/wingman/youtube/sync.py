@@ -80,6 +80,10 @@ class VideoSyncResult:
     skipped_reason: str | None = None
 
 
+class NotSignedInError(ValueError):
+    """Raised when a channel has no usable YouTube sign-in."""
+
+
 class PaginationError(RuntimeError):
     """Raised when YouTube returns an unsafe pagination sequence."""
 
@@ -147,7 +151,9 @@ def youtube_credentials(
 
     if not credentials or not credentials.valid:
         if not allow_sign_in:
-            raise ValueError(f"YouTube is not connected: no valid sign-in in {token_file}")
+            raise NotSignedInError(
+                f"YouTube is not connected: no valid sign-in in {token_file}"
+            )
         flow = InstalledAppFlow.from_client_secrets_file(client_secrets_path, SCOPES)
         credentials = flow.run_local_server(port=0)
         token_path.write_text(credentials.to_json(), encoding="utf-8")

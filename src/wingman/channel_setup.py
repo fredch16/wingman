@@ -32,6 +32,7 @@ from wingman.youtube.detection import (
     CreatorChannel,
     fetch_creator_channel,
     get_stored_creator_channel_id,
+    record_youtube_sign_in,
     store_creator_channel,
     store_setting,
 )
@@ -131,6 +132,7 @@ def connect_youtube(
                 f"the one {channel.slug} already holds."
             )
         store_creator_channel(connection, creator)
+        record_youtube_sign_in(connection, works=True)
     _write_private(Path(channel.youtube_token_file), credentials.to_json())
     return creator
 

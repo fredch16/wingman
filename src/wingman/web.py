@@ -78,6 +78,7 @@ from wingman.youtube.detection import (
     CHANNEL_AVATAR_SETTING,
     CHANNEL_TITLE_SETTING,
     get_setting,
+    youtube_signed_out_since,
 )
 from wingman.youtube.sync import main as sync_youtube
 
@@ -136,7 +137,11 @@ def channel_menu_entry(app: Flask, current: Flask) -> dict[str, Any]:
             "avatar_url": avatar_url if avatar_url.startswith("https://") else "",
             "url": f"{channel.url_prefix}/",
             "waiting": len(CommentRepository(connection).list_active_inbox_comments()),
-            "needs_attention": instagram_warning(connection) is not None,
+            "needs_attention": (
+                "YouTube" if youtube_signed_out_since(connection)
+                else "Instagram" if instagram_warning(connection)
+                else ""
+            ),
             "current": app is current,
         }
 
@@ -304,14 +309,18 @@ def create_channel_app(channel: Channel, config: dict[str, Any]) -> Flask:
 
     @app.context_processor
     def connection_warning() -> dict[str, Any]:
-        warning = instagram_warning(repository().connection)
-        since = (
-            datetime.fromisoformat(warning.failing_since).astimezone()
-            if warning else None
-        )
+        def local_time(value: str | None) -> str:
+            if not value:
+                return ""
+            moment = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+            return f"{moment.day} {moment:%b, %H:%M}"
+
+        connection = repository().connection
+        warning = instagram_warning(connection)
         return {
+            "youtube_signed_out_since": local_time(youtube_signed_out_since(connection)),
             "instagram_warning": warning,
-            "instagram_failing_since": f"{since.day} {since:%b, %H:%M}" if since else "",
+            "instagram_failing_since": local_time(warning.failing_since if warning else None),
         }
 
     @app.context_processor

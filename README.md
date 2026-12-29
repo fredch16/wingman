@@ -337,6 +337,10 @@ ssh -t -L 8765:localhost:8765 <server> \
 
 In the account chooser, pick the channel itself, not only the Google account.
 
+While the Google app's publishing status is "Testing", each sign-in lasts seven
+days. Wingman shows a warning on that channel once Google refuses it; repeat the
+command above to sign in again.
+
 For Instagram, add the account to the same Meta app and generate its token
 there. Webhook events for all accounts arrive at the same address, and Wingman
 hands each one to the channel it belongs to.

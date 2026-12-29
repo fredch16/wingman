@@ -56,7 +56,7 @@
               <span class="channel-copy">
                 <strong>{{ channel.name }}</strong>
                 <small>
-                  {%- if channel.needs_attention %}Instagram needs attention
+                  {%- if channel.needs_attention %}{{ channel.needs_attention }} needs attention
                   {%- elif channel.waiting %}{{ channel.waiting }} waiting
                   {%- else %}All caught up{% endif -%}
                 </small>
@@ -169,6 +169,12 @@
         </div>
       </aside>
       <main>
+        {%- if youtube_signed_out_since %}
+        <p class="connection-warning" role="alert">
+          <strong>This channel's YouTube sign-in has stopped working.</strong>
+          New comments won't arrive and replies won't send until you sign in again. Failing since {{ youtube_signed_out_since }}.
+        </p>
+        {%- endif %}
         {%- if instagram_warning %}
         <p class="connection-warning" role="alert">
           {% if instagram_warning.token_rejected %}

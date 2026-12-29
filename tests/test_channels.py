@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from google.auth.exceptions import RefreshError, TransportError
+
 from wingman.channel_setup import add_channel, connect_instagram, connect_youtube
 from wingman.channels import extra_channels, load_channel, main_channel
 from wingman.cli import parse_args
@@ -361,6 +363,40 @@ class ChannelWatchTests(ChannelTestCase):
             self.assertEqual(watch([]), 1)
         self.assertEqual(youtube, ["main", "second"])
         self.assertEqual(instagram, ["main", "second", "third"])
+
+    def test_dead_youtube_sign_in_warns_until_it_works_again(self) -> None:
+        self.store("comments.db", comment("main-1", "video-main"))
+        second = add_channel("Second")
+        Path(second.youtube_token_file).write_text("{}")
+        web = create_app({"TESTING": True, "DATABASE": "comments.db",
+                          "CHANNELS_DIR": "channels"}).test_client()
+
+        def run(outcome):
+            def sign_in(channel):
+                if channel.slug == "second" and isinstance(outcome, Exception):
+                    raise outcome
+                youtube = Mock()
+                youtube.videos.return_value.list.return_value.execute.return_value = {"items": []}
+                return youtube
+
+            with patch("wingman.youtube.watch.load_dotenv"), patch(
+                "wingman.youtube.watch.get_authenticated_youtube_client", side_effect=sign_in
+            ), patch("wingman.youtube.watch.run_catch_up", return_value=True):
+                watch([])
+            return web.get("/channels/second/").data, web.get("/").data
+
+        temporary = (TransportError("offline"), RefreshError("busy", retryable=True))
+        for error in temporary:
+            self.assertNotIn(b"sign-in has stopped working", run(error)[0])
+        own, main = run(RefreshError("invalid_grant: Token has been expired or revoked."))
+        self.assertIn(b"sign-in has stopped working", own)
+        self.assertNotIn(b"sign-in has stopped working", main)
+        self.assertIn(b"YouTube needs attention", main)
+        # Being offline afterwards does not mean the sign-in was repaired.
+        self.assertIn(b"sign-in has stopped working", run(TransportError("offline"))[0])
+        own, main = run(None)
+        self.assertNotIn(b"sign-in has stopped working", own)
+        self.assertNotIn(b"needs attention", main)
 
 
 if __name__ == "__main__":
