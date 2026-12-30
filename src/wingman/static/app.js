@@ -433,14 +433,55 @@
     card.getBoundingClientRect();
     card.classList.add("is-dismissing");
     card.style.height = "0";
-    await new Promise((resolve) => {
-      const fallback = setTimeout(resolve, 350);
-      card.addEventListener("transitionend", (event) => {
-        if (event.propertyName !== "height") return;
-        clearTimeout(fallback);
-        resolve();
-      }, { once: true });
-    });
+    await Promise.allSettled(card.getAnimations().map((motion) => motion.finished));
+  }
+
+  /* Show the next conversation at once; the finished one collapses meanwhile.
+     Returns a function that puts the card back. */
+  function completeCard(card) {
+    const index = cards.indexOf(card);
+    if (index < 0) return async () => {};
+    const wasSelected = card.classList.contains("selected");
+    const following = cards[index + 1];
+    const list = card.parentElement;
+    cards.splice(index, 1);
+    updateConversationCount();
+    card.classList.remove("selected");
+    if (wasSelected) {
+      if (cards.length) selectCard(cards[Math.min(index, cards.length - 1)]);
+      else showCompletedInbox();
+    }
+    const removed = dismissCard(card).then(() => card.remove());
+    return async () => {
+      await removed;
+      card.classList.remove("is-dismissing");
+      card.style.height = "";
+      card.style.minHeight = "";
+      const position = cards.indexOf(following);
+      cards.splice(position < 0 ? cards.length : position, 0, card);
+      list.insertBefore(card, position < 0 ? null : following);
+      updateConversationCount();
+      if (cards.length === 1) selectCard(card);
+    };
+  }
+
+  async function moveConversation(card, action, form, message) {
+    const body = new FormData(form);
+    const putBack = completeCard(card);
+    showWorkflowToast(message);
+    try {
+      // A redirect means it worked; the page it leads to is not needed. The
+      // request has to survive leaving this page right after the click.
+      const response = await fetch(action, {
+        method: "POST", body, redirect: "manual", keepalive: true,
+      });
+      if (response.type !== "opaqueredirect") {
+        throw new Error(`Request failed (${response.status})`);
+      }
+    } catch (error) {
+      await putBack();
+      showWorkflowToast(`Could not move that conversation: ${error.message}`, "error");
+    }
   }
 
   async function watchQueuedReply(commentId) {
@@ -511,12 +552,10 @@
 
     const submitter = event.submitter;
     const activeCommentId = form.closest(".conversation-shell")?.dataset.detailId;
-    const cardIndexById = cards.findIndex(
+    // Hold on to the card itself: others can leave the list during a request.
+    const activeCard = cards.find(
       (card) => card.dataset.commentId === activeCommentId,
-    );
-    const activeCardIndex = cardIndexById >= 0
-      ? cardIndexById
-      : selectedCardIndex();
+    ) || cards[selectedCardIndex()];
     let progressTimer = null;
     let generatingCommentId = null;
     let generationOperationId = null;
@@ -549,6 +588,10 @@
       const isPostAction = actionPath.endsWith("/reply")
         || actionPath.endsWith("/approve-and-post");
       const isGenerateAction = actionPath.endsWith("/generate-reply");
+      if (isMoveAction && activeCard) {
+        await moveConversation(activeCard, action, form, movedMessage);
+        return;
+      }
       if (isGenerateAction && activeCommentId) {
         generatingCommentId = activeCommentId;
         generationOperationId = createGenerationOperationId();
@@ -583,15 +626,7 @@
       if (isPostAction && response.status === 202) {
         showWorkflowToast("Reply on its way");
         watchQueuedReply(activeCommentId);
-        if (activeCardIndex >= 0) {
-          const completedCard = cards[activeCardIndex];
-          await dismissCard(completedCard);
-          cards.splice(activeCardIndex, 1);
-          completedCard.remove();
-          updateConversationCount();
-          if (cards.length) selectCard(cards[Math.min(activeCardIndex, cards.length - 1)]);
-          else showCompletedInbox();
-        }
+        if (activeCard) completeCard(activeCard);
         return;
       }
       const finalResponse = await fetch(response.url);
@@ -622,19 +657,9 @@
         || !selectedCommentId
         || selectedCommentId === activeCommentId;
       const completedPost = isPostAction && refreshed.querySelector(".reply-sent");
-      if ((isMoveAction || completedPost) && activeCardIndex >= 0) {
-        const completedCard = cards[activeCardIndex];
-        if (completedPost) showWorkflowToast("Reply posted successfully");
-        if (isMoveAction) showWorkflowToast(movedMessage);
-        await dismissCard(completedCard);
-        cards.splice(activeCardIndex, 1);
-        completedCard.remove();
-        updateConversationCount();
-        if (cards.length) {
-          selectCard(cards[Math.min(activeCardIndex, cards.length - 1)]);
-        } else {
-          showCompletedInbox();
-        }
+      if (completedPost && activeCard) {
+        showWorkflowToast("Reply posted successfully");
+        completeCard(activeCard);
       } else if (originatingCommentIsVisible) {
         detailPanel.replaceChildren(refreshed);
       }
@@ -764,7 +789,8 @@
       }
     } else if (event.key === "h") {
       event.preventDefault();
-      submitDetailAction('form[action$="/ignore"]');
+      // Holding the key down must not hide one conversation after another.
+      if (!event.repeat) submitDetailAction('form[action$="/ignore"]');
     }
   });
 })();

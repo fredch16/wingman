@@ -465,10 +465,10 @@ main {
   pointer-events: none;
   transform: translateX(-14px) scale(.985);
   transition:
-    height 260ms ease,
-    opacity 180ms ease,
-    padding 260ms ease,
-    transform 220ms ease;
+    height 110ms ease-out,
+    opacity 80ms ease-out,
+    padding 110ms ease-out,
+    transform 110ms ease-out;
 }
 
 .workflow-toast {
